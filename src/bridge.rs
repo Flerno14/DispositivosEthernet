@@ -91,16 +91,44 @@ fn response(output: &Receiver<String>, limit: Duration) -> Result<Envelope, Stri
     serde_json::from_str(&line).map_err(|e| format!("Resposta do componente de rede inválida: {e}"))
 }
 impl Engine {
-    fn start() -> Result<Self, String> {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let mut child = Command::new(exe)
-            .arg("--rede")
+    fn start(sdk: bool) -> Result<Self, String> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let _lock = if sdk {
+            let name = concat!(
+                "DispositivosEthernet-SDK32-",
+                env!("CARGO_PKG_VERSION"),
+                ".exe"
+            );
+            exe.set_file_name(name);
+            let file=std::fs::OpenOptions::new().read(true).share_mode(1).open(&exe)
+                .map_err(|e|format!("Não foi possível abrir {name}. Extraia os dois executáveis na mesma pasta. {e}"))?;
+            let hash = super::video::rtsp::digest(&file)
+                .map_err(|_| "Falha ao validar o auxiliar SDK.")?;
+            if !hash.eq_ignore_ascii_case(include_str!("../Sdk32.sha256").trim()) {
+                return Err(
+                    "Auxiliar SDK incompatível. Extraia os dois executáveis do mesmo pacote."
+                        .into(),
+                );
+            }
+            Some(file)
+        } else {
+            None
+        };
+        let mut cmd = Command::new(&exe);
+        cmd.arg(if sdk { "--sdk32" } else { "--rede" });
+        let mut child = cmd
             .creation_flags(0x08000000)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("Falha ao iniciar Rede.exe: {e}"))?;
+            .map_err(|e| {
+                format!(
+                    "Falha ao iniciar {}: {e}",
+                    if sdk { "auxiliar SDK x86" } else { "motor x64" }
+                )
+            })?;
         let input = child.stdin.take().unwrap();
         let stream = BufReader::new(child.stdout.take().unwrap());
         let (send, output) = mpsc::sync_channel(1);
@@ -168,32 +196,74 @@ fn structured_phase_only() {
             .before_send
     );
 }
+fn needs_sdk(r: &Value) -> bool {
+    r["op"] == "initialize" || (r["op"] == "scan" && !r["range"].is_null())
+}
+
+fn dispatch(worker: &mut Option<Engine>, request: &Value, sdk: bool) -> Result<Value, Failure> {
+    if worker.is_none() {
+        *worker = Some(Engine::start(sdk).map_err(Failure::rejected)?);
+    }
+    match worker.as_mut().unwrap().run(request) {
+        Ok(e) if e.ok => Ok(e.data.unwrap_or(Value::Null)),
+        Ok(e) => Err(e.failure()),
+        Err(e) => {
+            *worker = None;
+            Err(e.into())
+        }
+    }
+}
+
+#[test]
+fn sdk_routes() {
+    use serde_json::json;
+    assert!(needs_sdk(&json!({"op":"initialize"})));
+    assert!(needs_sdk(&json!({"op":"scan","range":"a"})));
+    for op in ["scan", "video", "apply", "verify_mac", "links", "ntp_apply"] {
+        assert!(!needs_sdk(&json!({"op":op})));
+    }
+}
+
 impl Bridge {
     pub fn new() -> Self {
         let (tx, jobs) = mpsc::channel::<Value>();
         let (done, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let mut engine: Option<Engine> = None;
+            let mut native = None;
+            let mut sdk = None;
             for request in jobs {
-                let result = (|| {
-                    if engine.is_none() {
-                        engine = Some(Engine::start().map_err(Failure::rejected)?);
-                    }
-                    match engine.as_mut().unwrap().run(&request) {
-                        Ok(e) if e.ok => {
-                            let mut data = e.data.unwrap_or(Value::Null);
-                            if request["op"] == "compatibility" && data.is_object() {
-                                data["ffmpeg"] = Value::String(super::video::rtsp::diagnosis());
+                let mut result = if needs_sdk(&request) {
+                    dispatch(&mut sdk, &request, true)
+                } else {
+                    dispatch(&mut native, &request, false)
+                };
+                if request["op"] == "compatibility" {
+                    if let Ok(Value::Object(data)) = &mut result {
+                        let report = match dispatch(
+                            &mut sdk,
+                            &serde_json::json!({"op":"compatibility"}),
+                            true,
+                        ) {
+                            Ok(v) if v["bits"] == 32 && v["sdkLoaded"] == true => {
+                                serde_json::json!({"ok":true,"state":"32 bits · SDK carregado e funções verificadas"})
                             }
-                            Ok(data)
-                        }
-                        Ok(e) => Err(e.failure()),
-                        Err(e) => {
-                            engine = None;
-                            Err(e.into())
-                        }
+                            Ok(v) if v["bits"] == 32 => {
+                                serde_json::json!({"ok":false,"state":"32 bits · SDK indisponível ou incompleto"})
+                            }
+                            Ok(_) => {
+                                serde_json::json!({"ok":false,"state":"Arquitetura inesperada"})
+                            }
+                            Err(e) => serde_json::json!({"ok":false,"state":e.message}),
+                        };
+                        data.remove("sdkLoaded");
+                        data.insert("sdkHost".into(), report);
+                        data.insert("uiBits".into(), usize::BITS.into());
+                        data.insert(
+                            "ffmpeg".into(),
+                            Value::String(super::video::rtsp::diagnosis()),
+                        );
                     }
-                })();
+                }
                 let op = request["op"].as_str().unwrap_or_default().into();
                 if done.send(Reply { op, result }).is_err() {
                     break;

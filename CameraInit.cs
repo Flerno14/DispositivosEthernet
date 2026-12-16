@@ -70,8 +70,18 @@ internal static class CameraInit {
         bool found=roots.Any(root=>File.Exists(Path.Combine(root,name)));
         return new {ok,version,state=ok?"SHA-256 validado":found?"Não validado ou inacessível":"Não localizado"};
     }
+    [DllImport("kernel32", ExactSpelling=true, CharSet=CharSet.Ansi)]
+    static extern IntPtr GetProcAddress(IntPtr module, string name);
+    static bool CheckSdk(){
+        if(IntPtr.Size!=4)return false;
+        try {
+            LoadSdk();
+            return library!=IntPtr.Zero && new[]{"CLIENT_Init","CLIENT_Cleanup","CLIENT_GetLastError","CLIENT_SearchDevicesByIPs","CLIENT_InitDevAccount"}
+                .All(name=>GetProcAddress(library,name)!=IntPtr.Zero);
+        }catch(Exception){return false;}
+    }
     internal static object Diagnostics(){
-        return new {bits=IntPtr.Size*8,framework=Environment.Version.ToString(),
+        return new {sdkLoaded=CheckSdk(),bits=IntPtr.Size*8,framework=Environment.Version.ToString(),
             sdk=Inspect(Roots(),Sdk,SdkHash),utility=Inspect(Roots(),"IP Utility.exe",UtilityHashes)};
     }
     internal static void Wizard(){
@@ -84,11 +94,14 @@ internal static class CameraInit {
     const int macOffset=4+64+4+64+64;
     const int initOffset=macOffset+40+32+4+88+48+128+32+128+64+16+16+12+4+64;
     static IntPtr library;
-    static void OpenSdk() {
+    static void LoadSdk() {
         if(IntPtr.Size!=4)throw new Exception("O SDK instalado requer o executável de 32 bits.");
         if(library==IntPtr.Zero){
             WithVerifiedFile(Roots(),Sdk,dll=>library=LoadLibraryEx(dll,IntPtr.Zero,0x100|0x1000),SdkHash);
         }
+    }
+    static void OpenSdk(){
+        LoadSdk();
         if(library==IntPtr.Zero || !CLIENT_Init(IntPtr.Zero,IntPtr.Zero))
             throw new Exception("Falha ao carregar o SDK do IP Utility Next.");
     }

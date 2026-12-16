@@ -57,7 +57,7 @@ struct Guid([u8; 16]);
     target_arch = "x86",
     link(name = "mscoree", kind = "raw-dylib", import_name_type = "undecorated")
 )]
-#[cfg_attr(not(target_arch = "x86"), link(name = "mscoree"))]
+#[cfg_attr(not(target_arch = "x86"), link(name = "mscoree", kind = "raw-dylib"))]
 extern "system" {
     fn CorBindToRuntimeEx(
         version: *const u16,

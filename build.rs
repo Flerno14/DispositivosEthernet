@@ -93,7 +93,7 @@ fn main() {
     } else {
         (
             "windres.exe",
-            &["-F", "pe-i386", "icon.rc", "icon.o"][..],
+            &["-F", "pe-x86-64", "icon.rc", "icon.o"][..],
             "icon.o",
         )
     };

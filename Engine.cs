@@ -141,6 +141,20 @@ public static class Engine {
         return new {uncertain,reboot=reboot,mac=mac,message=outcome};
     }
 
+#if SDK32
+    public static int Main(string[] args) {
+        if(args.Length!=1 || args[0]!="--sdk32" || IntPtr.Size!=4)return 1;
+        return Run("");
+    }
+#endif
+    static void CheckWorker(Request r) {
+        bool sdk = r.op=="initialize" || (r.op=="scan" && r.range!=null);
+        if(IntPtr.Size==4 && !sdk && r.op!="compatibility")
+            throw new Exception("Operação não permitida no auxiliar SDK de 32 bits.");
+        if(IntPtr.Size!=4 && sdk)
+            throw new Exception("Esta operação requer o auxiliar SDK de 32 bits.");
+    }
+
     public static int Run(string argument) {
         var utf8 = new UTF8Encoding(false);
         Console.SetIn(new System.IO.StreamReader(Console.OpenStandardInput(), utf8));
@@ -150,7 +164,7 @@ public static class Engine {
         while ((line=Console.ReadLine())!=null) {
             object result;
             Request r=null;
-            try {r=json.Deserialize<Request>(line);result=new {ok=true,data=Execute(r)};}
+            try {r=json.Deserialize<Request>(line);CheckWorker(r);result=new {ok=true,data=Execute(r)};}
             catch(Exception ex) {result=new {ok=false,error=ex.Message,phase=r==null?"before_send":r.phase,mac=r==null?null:r.mac};}
             Console.WriteLine(json.Serialize(result));Console.Out.Flush();
         }

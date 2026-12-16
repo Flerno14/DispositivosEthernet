@@ -1,14 +1,19 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
 Para abrir
-Abra DispositivosEthernet-X.Y.Z.exe, onde X.Y.Z corresponde à versão publicada.
+Extraia todo o ZIP em uma pasta e abra DispositivosEthernet-X.Y.Z.exe. Mantenha DispositivosEthernet-SDK32-X.Y.Z.exe na mesma pasta. Use sempre os dois arquivos da mesma compilação.
+
+Versão 6.0.0
+• Windows x64 com suporte a programas x86. A interface e o motor de rede são de 64 bits. O auxiliar de 32 bits atende à busca por faixa e à inicialização de câmeras. O programa verifica o SHA-256 do auxiliar antes de iniciá-lo.
+• Manutenção → Diagnóstico de compatibilidade → Verificar componentes mostra as arquiteturas e testa o carregamento do SDK e suas funções sem consultar câmeras. Para obter o mesmo relatório em JSON use o parâmetro --diagnostico em um terminal com a saída redirecionada.
+• Se o auxiliar estiver ausente ou incompatível, a busca local, o inventário e o acesso web continuam disponíveis. Extraia o pacote completo para restaurar as operações do auxiliar.
 
 Versão 5.9.0
 • Descoberta → Mosaico 2×2. Escolha até quatro câmeras distintas dentre os resultados filtrados. Selecione uma câmera por quadro e informe o acesso individualmente. As demais continuam abertas durante a configuração. Use Parar, Reconectar, Parar todas ou Fechar.
 • A prévia mostra codec identificado, resolução exibida, quadros por segundo apresentados e tempo até o primeiro quadro. O tempo inclui a inicialização do leitor e não mede atraso de ponta a ponta. Sem quadros novos por dois segundos aparece um aviso. Após quatro segundos sem novos quadros a transmissão em andamento é encerrada.
 • Piloto limitado a 640 × 360 e aproximadamente 6 fps por janela. Prefira o fluxo extra. Para reduzir o uso de memória, no mosaico as fotos e os quadros MJPEG de entrada são limitados a 4,2 megapixels. Os limites individuais foram mantidos. RTSP requer o FFmpeg validado.
 • Vídeo → Salvar perfil. Cada perfil de busca mantém preferências por MAC com conferência da série. Protocolo, porta RTSP, canal e fluxo são restaurados na próxima abertura. Não são salvos usuário, senha, IP nem caminho personalizado. Sem preferência, o painel web CGI continua padrão. Nenhum fluxo começa automaticamente.
-• Para executar o piloto sintético com FFmpeg preparado use cargo test --locked --target i686-pc-windows-gnu four_streams_and_interruption -- --include-ignored --nocapture.
+• Para executar o piloto sintético com FFmpeg preparado use cargo test --locked --target x86_64-pc-windows-gnu four_streams_and_interruption -- --include-ignored --nocapture.
 
 Versão 5.8.0
 • Configuração → revisão de IPv4, máscara, gateway e DHCP. Cada valor relido é comparado à proposta. O DHCP usa os dados atribuídos. O MAC continua obrigatório para confirmar. Após a etapa inicial do gateway ONVIF, as novas consultas são somente leitura. Se a câmera pedir reinício, a etapa inicial pode aparecer como Concluir gateway e conferir.
@@ -30,7 +35,7 @@ Versão 5.6.0
 • Novos cadastros recebem cliente e local do perfil ativo. Os dados de organização de cadastros existentes são preservados. O filtro do inventário pode ser limpo para visualizar todos os clientes.
 • Na descoberta, filtre mudanças, conflitos, cache ARP ou itens sem confirmação após busca parcial. Os itens sem confirmação são apenas para leitura. No mapa, um ponto marca cada mudança.
 • Inventário com cartões visíveis sob demanda, filtros de presença e detalhes em Dados salvos. Exportar filtro inclui todas as linhas filtradas, inclusive fora da tela.
-• Para repetir a medição local use cargo test --locked --target i686-pc-windows-gnu inventory_frame_timings -- --nocapture.
+• Para repetir a medição local use cargo test --locked --target x86_64-pc-windows-gnu inventory_frame_timings -- --nocapture.
 
 Versão 5.5.1
 • Ficha e CSV descartam firmware herdado quando a identidade diverge. O inventário anterior é preservado.
@@ -45,7 +50,7 @@ Em Descoberta, clique no triângulo de vídeo. O painel web continua sendo o pad
 O perfil Intelbras/Dahua usa /cam/realmonitor?channel=1&subtype=1 para o extra do canal 1. O principal usa subtype=0. Para outros modelos, indique em Caminho personalizado apenas o caminho do fluxo, por exemplo /Streaming/Channels/101. Não inclua host, usuário, senha ou tokens. O IP é o do equipamento selecionado.
 A prévia RTSP usa TCP, até 1280 × 720 e 12 quadros por segundo, sem áudio ou gravação. A resolução indicada é a da prévia. Use o perfil extra para diminuir o consumo de CPU. O vídeo RTSP sem TLS trafega sem criptografia. Use somente em redes confiáveis. A aplicação verifica a rota do Windows e não envia a senha na linha de comando do FFmpeg.
 Em outro computador Windows de 64 bits, execute Preparar-RTSP.ps1 uma vez no perfil que usará a aplicação. O script baixa o pacote fixado de imageio-ffmpeg 0.8.2 no PyPI, verifica o SHA-256 e instala apenas FFmpeg 9.0.2 em %LOCALAPPDATA%\DispositivosEthernet\video\9.0.2. A opção -Pacote aceita o arquivo .whl correspondente já baixado. O vídeo CGI continua disponível sem esse componente. FFmpeg é um projeto independente, distribuído separadamente. Consulte https://ffmpeg.org/ e https://pypi.org/project/imageio-ffmpeg/0.8.2/ para fontes e licenças.
-Com o componente instalado, use cargo test --locked --target i686-pc-windows-gnu -- --include-ignored para incluir a simulação RTSP local de ambos os codecs.
+Com o componente instalado, use cargo test --locked --target x86_64-pc-windows-gnu -- --include-ignored para incluir a simulação RTSP local de ambos os codecs.
 
 Versão 5.4.0
 Abra Inventário mesmo sem uma conexão ativa. A primeira abertura importa os favoritos anteriores com o último IP disponível. A busca cadastra automaticamente equipamentos com MAC válido e único. Apenas cache ARP ou ping não bastam para cadastrar. Quando disponível, a ficha autenticada pode completar o MAC e a série.
@@ -129,7 +134,7 @@ Confira a interface e os valores carregados. Clique em Aplicar no equipamento pa
 O aplicativo usa uma interface nativa em Rust com egui. O mesmo executável inicia um processo auxiliar para as consultas de rede. Uma biblioteca .NET incorporada é carregada a partir de uma cópia privada em %LOCALAPPDATA%\DispositivosEthernet.
 
 Código-fonte
-Para compilar em Windows x64, use uma instalação do Rust com o alvo Windows i686 e seu vinculador configurado e o compilador C# do .NET Framework 4.x. Na pasta do código-fonte, execute compilar.ps1 em uma sessão PowerShell. Os arquivos serão gravados na pasta pacote.
+Para compilar em Windows x64, use uma instalação do Rust com o alvo Windows x86_64 e seu vinculador configurado e o compilador C# do .NET Framework 4.x. Na pasta do código-fonte, execute compilar.ps1 em uma sessão PowerShell. Os arquivos serão gravados na pasta pacote. Para reproduzir a compilação GNU local, use windres e dlltool do LLVM-MinGW x64, defina CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS com "-C link-arg=-static -C linker=rust-lld -C linker-flavor=ld.lld". Execute compilar.ps1 antes de cargo test para gerar Rede.dll e Sdk32.sha256.
 
 Paleta
 Verde de destaque #00A84B, branco #FFFFFF, fundo #F7F7F7, grafite #333333, texto secundário #5C6576, borda #D4D6DB e seleção #EDEFF5. A referência é a versão instalada do IP Utility, incluindo Style.css e o ícone de atualização. O verde #006F33 garante contraste em botões com texto branco.

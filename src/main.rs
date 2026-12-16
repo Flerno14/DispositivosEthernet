@@ -2198,6 +2198,20 @@ impl eframe::App for App {
     }
 }
 fn main() -> eframe::Result {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--diagnostico")) {
+        let b = bridge::Bridge::new();
+        if b.tx.send(serde_json::json!({"op":"compatibility"})).is_ok() {
+            if let Ok(reply) = b.rx.recv() {
+                println!(
+                    "{}",
+                    reply
+                        .result
+                        .unwrap_or_else(|e| serde_json::json!({"error":e.message}))
+                );
+            }
+        }
+        return Ok(());
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--rede")) {
         if let Err(error) = runtime::run() {
             println!("{}", serde_json::json!({"ok":false,"error":error}));
