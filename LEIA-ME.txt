@@ -1,0 +1,155 @@
+DISPOSITIVOS ETHERNET • Interface Rust
+
+Para abrir
+Abra DispositivosEthernet-X.Y.Z.exe, onde X.Y.Z corresponde à versão publicada.
+
+Versão 5.9.0
+• Descoberta → Mosaico 2×2. Escolha até quatro câmeras distintas dentre os resultados filtrados. Selecione uma câmera por quadro e informe o acesso individualmente. As demais continuam abertas durante a configuração. Use Parar, Reconectar, Parar todas ou Fechar.
+• A prévia mostra codec identificado, resolução exibida, quadros por segundo apresentados e tempo até o primeiro quadro. O tempo inclui a inicialização do leitor e não mede atraso de ponta a ponta. Sem quadros novos por dois segundos aparece um aviso. Após quatro segundos sem novos quadros a transmissão em andamento é encerrada.
+• Piloto limitado a 640 × 360 e aproximadamente 6 fps por janela. Prefira o fluxo extra. Para reduzir o uso de memória, no mosaico as fotos e os quadros MJPEG de entrada são limitados a 4,2 megapixels. Os limites individuais foram mantidos. RTSP requer o FFmpeg validado.
+• Vídeo → Salvar perfil. Cada perfil de busca mantém preferências por MAC com conferência da série. Protocolo, porta RTSP, canal e fluxo são restaurados na próxima abertura. Não são salvos usuário, senha, IP nem caminho personalizado. Sem preferência, o painel web CGI continua padrão. Nenhum fluxo começa automaticamente.
+• Para executar o piloto sintético com FFmpeg preparado use cargo test --locked --target i686-pc-windows-gnu four_streams_and_interruption -- --include-ignored --nocapture.
+
+Versão 5.8.0
+• Configuração → revisão de IPv4, máscara, gateway e DHCP. Cada valor relido é comparado à proposta. O DHCP usa os dados atribuídos. O MAC continua obrigatório para confirmar. Após a etapa inicial do gateway ONVIF, as novas consultas são somente leitura. Se a câmera pedir reinício, a etapa inicial pode aparecer como Concluir gateway e conferir.
+• Manutenção → Sincronizar hora ou Gerenciar NTP. As diferenças são estimativas da hora da câmera menos a do computador. CGI compara horários locais e ONVIF usa UTC. Uma releitura próxima não comprova sincronização com um servidor NTP. A tolerância para ajuste manual é de cinco segundos.
+• Na revisão de firmware e restauração da câmera, confira o tamanho, SHA-256 e identificação. A câmera e o conteúdo são conferidos novamente antes do envio. O hash não atesta a origem do arquivo. Utilize arquivo oficial compatível e confira a revisão de hardware na documentação do fabricante.
+• Após o retorno da câmera, abra a mesma função e informe o acesso ONVIF. Conferir retorno faz uma consulta sem envio para comparar modelo, ID de hardware e versão, quando disponíveis. As últimas comparações ficam na sessão do perfil atual.
+• Manutenção → Diagnóstico de compatibilidade → Verificar componentes. A consulta local verifica o motor, IP Utility Next, SDK e FFmpeg sem conectar a equipamentos. A integridade dos arquivos não garante funcionamento em todos os modelos.
+
+Versão 5.7.0
+• Inventário → Dados salvos mostra até 100 trocas de IP observadas por MAC e as operações identificadas no histórico do perfil atual (500 eventos por perfil). Entradas antigas sem MAC permanecem no histórico geral do respectivo perfil.
+• Histórico → Relatórios de lotes permite consultar resultados, filtrar um cliente e exportar em CSV. Relatórios interrompidos são somente para leitura. Confira o estado da câmera antes de preparar um novo lote na Central. O aplicativo não reenvia comandos ao reabrir.
+• A retenção padrão é permanente. Ao escolher 30, 90, 180 ou 365 dias e confirmar, os relatórios finalizados vencidos são excluídos na atualização do arquivo de relatórios. Lotes interrompidos só saem por exclusão explícita.
+• Inventário → Backup e restauração do inventário salva cópias locais de todos os clientes em %LOCALAPPDATA%\DispositivosEthernet\backups-inventario. Guarde uma cópia do JSON em outro disco para proteção contra perda do computador. Para recuperá-la, coloque o JSON nessa pasta, clique em Revisar e confira as diferenças antes de confirmar.
+• Restaurar cria uma cópia automática do inventário anterior. Para desfazer, selecione a cópia identificada por antes-de-restaurar. Não são modificadas as câmeras. O backup inclui organização e alterações de IP, sem senhas, favoritos, perfis de busca, histórico de operações ou relatórios. Os arquivos locais contêm dados de rede e não são criptografados.
+
+Versão 5.6.0
+• Descoberta → Gerenciar perfis. Configure a interface, a faixa e os filtros antes de criar ou atualizar um perfil de cliente e local. A troca limpa os resultados. Confira a rede e inicie a busca manualmente.
+• Cada perfil tem histórico próprio. Geral mantém o histórico anterior. Perfis não armazenam credenciais. Inventário e favoritos continuam compartilhados por MAC.
+• Novos cadastros recebem cliente e local do perfil ativo. Os dados de organização de cadastros existentes são preservados. O filtro do inventário pode ser limpo para visualizar todos os clientes.
+• Na descoberta, filtre mudanças, conflitos, cache ARP ou itens sem confirmação após busca parcial. Os itens sem confirmação são apenas para leitura. No mapa, um ponto marca cada mudança.
+• Inventário com cartões visíveis sob demanda, filtros de presença e detalhes em Dados salvos. Exportar filtro inclui todas as linhas filtradas, inclusive fora da tela.
+• Para repetir a medição local use cargo test --locked --target i686-pc-windows-gnu inventory_frame_timings -- --nocapture.
+
+Versão 5.5.1
+• Ficha e CSV descartam firmware herdado quando a identidade diverge. O inventário anterior é preservado.
+• MAC repetido ou série divergente bloqueia o acesso. Confira o cadastro antes de remover um registro obsoleto e refazer a busca.
+• Perfis individuais usam também a série quando disponível. Salve novamente o perfil nesse caso. O perfil padrão permanece igual.
+• Se faltar confirmação da troca de IP, a pendência da sessão permite reler a rede sem repetir a gravação. Sem MAC, confira manualmente.
+• A Central pausa em caso de envio incerto, independentemente do idioma.
+• Histórico e favoritos conciliam alterações de várias janelas ao salvar. Feche versões anteriores antes de usar a nova.
+
+Versão 5.5.0
+Em Descoberta, clique no triângulo de vídeo. O painel web continua sendo o padrão. Para câmeras com vídeo H.264 ou H.265 (HEVC), selecione RTSP, confira a porta (554 por padrão), o canal e o fluxo Extra ou Principal. Informe a conta autorizada para vídeo e clique em Iniciar visualização. O decodificador reconhece o codec automaticamente. Nenhuma configuração da câmera é alterada.
+O perfil Intelbras/Dahua usa /cam/realmonitor?channel=1&subtype=1 para o extra do canal 1. O principal usa subtype=0. Para outros modelos, indique em Caminho personalizado apenas o caminho do fluxo, por exemplo /Streaming/Channels/101. Não inclua host, usuário, senha ou tokens. O IP é o do equipamento selecionado.
+A prévia RTSP usa TCP, até 1280 × 720 e 12 quadros por segundo, sem áudio ou gravação. A resolução indicada é a da prévia. Use o perfil extra para diminuir o consumo de CPU. O vídeo RTSP sem TLS trafega sem criptografia. Use somente em redes confiáveis. A aplicação verifica a rota do Windows e não envia a senha na linha de comando do FFmpeg.
+Em outro computador Windows de 64 bits, execute Preparar-RTSP.ps1 uma vez no perfil que usará a aplicação. O script baixa o pacote fixado de imageio-ffmpeg 0.8.2 no PyPI, verifica o SHA-256 e instala apenas FFmpeg 9.0.2 em %LOCALAPPDATA%\DispositivosEthernet\video\9.0.2. A opção -Pacote aceita o arquivo .whl correspondente já baixado. O vídeo CGI continua disponível sem esse componente. FFmpeg é um projeto independente, distribuído separadamente. Consulte https://ffmpeg.org/ e https://pypi.org/project/imageio-ffmpeg/0.8.2/ para fontes e licenças.
+Com o componente instalado, use cargo test --locked --target i686-pc-windows-gnu -- --include-ignored para incluir a simulação RTSP local de ambos os codecs.
+
+Versão 5.4.0
+Abra Inventário mesmo sem uma conexão ativa. A primeira abertura importa os favoritos anteriores com o último IP disponível. A busca cadastra automaticamente equipamentos com MAC válido e único. Apenas cache ARP ou ping não bastam para cadastrar. Quando disponível, a ficha autenticada pode completar o MAC e a série.
+Clique em Editar para atribuir apelido, cliente, local e um ou mais grupos separados por vírgulas. Use os menus para reaproveitar nomes. Para organizar vários equipamentos, marque as linhas ou use Marcar filtrados, preencha os campos, revise e confirme. Campos vazios preservam os dados e os grupos são adicionados. Alterar o filtro desmarca itens ocultos apenas na organização do inventário. Na Central, a seleção de operações continua independente.
+O inventário é agrupado por cliente. Filtre por cliente, grupo, sem cliente ou na busca atual. Pesquise por nome, local, IP, modelo, série ou MAC. Exportar filtro salva as linhas visíveis em CSV. A Descoberta e a Central também permitem filtrar por cliente e grupo. Localizar na busca só aparece para equipamentos reconhecidos nos resultados atuais. Os dados históricos não indicam disponibilidade.
+O MAC identifica o cadastro mesmo após uma mudança de IP. Uma série divergente ou um MAC duplicado impedem a atualização automática. Confira os identificadores antes de remover um cadastro antigo. A remoção exige confirmação, não apaga os favoritos e permite novo cadastro na próxima descoberta.
+O arquivo %LOCALAPPDATA%\DispositivosEthernet\inventario.json contém dados de identificação e organização sem senhas. O armazenamento é local, em texto simples, por perfil do Windows. Proteja o arquivo e os relatórios. Em caso de alterações concorrentes, exporte os dados antes de fechar e reabrir.
+
+Versão 5.3.0
+Em Central, marque equipamentos, revise a identidade e aprove cada câmera separadamente. Na confirmação de reinício, a espera pelo retorno do painel começa habilitada. Escolha 2, 3 ou 5 minutos por câmera. Desativar essa espera permite que várias câmeras reiniciem ao mesmo tempo.
+Depois do aceite, o aplicativo consulta o painel sem credenciais e aguarda uma interrupção seguida de duas respostas consecutivas. Uma resposta do painel não confirma o vídeo nem prova que o dispositivo reiniciou. Se o painel não cair ou não retornar no prazo, a fila pausa. Confira a imagem e o aparelho antes de continuar. Verificar retorno novamente repete apenas a consulta. Continuar com as próximas aprovadas mantém o resultado anterior sem confirmação. Cancelar restantes não desfaz comandos enviados.
+Na sincronização de hora, a opção de pausa em falhas permite revisar os resultados antes de prosseguir. Se o processo de rede parar de responder, o aplicativo encerra a espera após o limite da operação e inicia outro componente no próximo pedido. Não há reenvio automático da alteração.
+Ao terminar, exporte o relatório CSV na Central ou em Histórico. O último relatório fica em memória durante a sessão até outro lote terminar ou até limpar o histórico. O CSV inclui horário local, operação, identificação, protocolo, resultado e observação de cada item. Para guardar o documento, exporte antes de fechar.
+
+Versão 5.2.0
+Em Manutenção, abra Sincronizar hora ou Reiniciar câmera. O painel web (CGI) é o padrão. Escolha ONVIF manualmente se necessário. Na Central, selecione o protocolo durante a revisão de cada câmera. Ao mudar de protocolo, informe a conta correspondente. Ações exigem conferência de série. O suporte depende do modelo, do firmware e das permissões.
+Em Manutenção > Gerenciar NTP, informe o acesso web e clique em Consultar NTP. Confira o servidor, a porta, o intervalo em minutos e a ativação. Revise os valores propostos e confirme. O aplicativo verifica se a configuração ainda corresponde à consulta antes de gravar e relê os valores depois. A confirmação da configuração não comprova o sincronismo com o servidor.
+A hora manual via CGI usa a hora local do PC. Confira o fuso. Com NTP ativo, desative-o explicitamente em Gerenciar NTP antes do ajuste. Via ONVIF, a mudança individual para o modo manual requer autorização explícita se o NTP estiver ativo. O lote não desativa NTP.
+Após uma troca de IP, o aplicativo localiza o MAC e relê pelo protocolo original o IP, a máscara, o gateway e o modo DHCP. Em DHCP, a máscara e o gateway são os observados. Se a leitura estiver incompleta ou divergente, use Configuração > Verificar rede novamente. Digite o acesso da câmera original. Uma nova verificação não reenvia a alteração do IP. Pelo ONVIF, ela pode concluir a alteração de gateway já autorizada.
+Compatibilidade CGI baseada na documentação Dahua HTTP API for IPC, seções 5.8 e 9.2. A disponibilidade por modelo deve ser validada em bancada.
+
+Versão 5.1.1
+O endereço de destino é conferido com a lista da busca e os IPs locais antes da alteração. Repita a busca se houver registro apenas no cache ou sem confirmação. A ausência de resposta não garante que o endereço esteja livre.
+Se o MAC ou a série da ficha divergir, confira o equipamento e faça nova busca. Dados anteriores sem confirmação em uma busca parcial aparecem separados, sem ações disponíveis.
+A última versão conhecida do firmware permanece identificada na ficha e no CSV quando a busca do mesmo equipamento não informa a versão. O estado, o horário local da leitura e a origem acompanham a versão. Após manutenção, consulte a ficha novamente.
+
+Versão 5.1.0
+Clique na estrela de um dispositivo para adicioná-lo ou removê-lo dos favoritos. O filtro Favoritos combina com a pesquisa por IP, modelo ou MAC. Em Descoberta, abra Favoritos salvos para copiar o último IP conhecido, remover um item ou localizar uma câmera nos resultados atuais.
+Os favoritos são associados ao MAC e ficam em %LOCALAPPDATA%\DispositivosEthernet\favoritos.json com o modelo e o último IP conhecido. Sem MAC válido a estrela fica desabilitada. O endereço salvo não confirma disponibilidade.
+
+Versão 5.0.2
+Ao selecionar Wi-Fi para a busca local ou por faixa, conecte o notebook à rede das câmeras. O aviso desaparece assim que a interface estiver conectada e com IPv4.
+
+Versão 5.0.1
+Configuração e Credenciais abrem com Painel web (CGI) selecionado. Ao trocar de câmera, o protocolo padrão volta a ser o web. Escolha ONVIF manualmente quando necessário. A ficha e o vídeo usam a conta web. Restauração e firmware usam ONVIF. A inicialização usa o SDK.
+
+Versão 5.0.0
+Após a descoberta, abra Central. Pesquise por IP, modelo ou MAC. Marque as câmeras uma a uma ou use Marcar elegíveis do filtro. Mudar o filtro mantém os marcados anteriores e a contagem informa quantos estão ocultos. Exportar marcados inclui todos os marcados. Uma nova busca limpa a seleção do lote.
+Escolha uma operação por lote e clique em Revisar lote. Para cada câmera, confira o IP, o MAC e o endereço do protocolo selecionado. Informe ou preencha o acesso, clique em Consultar identidade e compare o modelo e a série. Aprove ou ignore a câmera. Na conferência final, use Revisar novamente para mudar uma decisão. Descartar lote cancela a preparação.
+A execução começa somente depois da confirmação final. A aplicação verifica novamente a série de cada câmera antes da ação. O lote de hora exige modo manual. O reinício interrompe o vídeo temporariamente. A partir da 5.3.0, a espera pelo retorno do painel é configurável. Se for necessário manter cobertura de vídeo, separe as câmeras em lotes e confira o retorno entre eles.
+Parar após esta câmera cancela as operações ainda não enviadas. Não desfaz os comandos anteriores. Confira os resultados individuais e o Histórico. Se houver falha, confira o equipamento antes de repetir a operação. As credenciais usadas na revisão ficam em memória até o envio ou descarte. Não são gravadas no histórico.
+Conflitos de IP, câmeras não inicializadas e resultados apenas de cache ou ping ficam fora das ações em lote. Conclua ou descarte qualquer confirmação de MAC pendente antes da revisão. Inicialização, alteração de IP, firmware e restauração continuam individuais.
+
+Versão 4.4.0
+Depois da descoberta, clique no triângulo ao lado do olho ou selecione a câmera e escolha Visualizar vídeo. Confira o IP e o endereço do painel, selecione o canal e use uma conta web com permissão de vídeo. Os perfis do painel web são preenchidos somente por clique.
+MJPEG extra e Principal requerem que o fluxo escolhido já ofereça MJPEG pelo CGI compatível. Fotos solicita uma imagem JPEG aproximadamente a cada segundo. O aplicativo não altera a codificação da câmera.
+O acesso usa a interface selecionada e exige autenticação Digest ou Basic sobre HTTPS. O vídeo em HTTP não é criptografado. A visualização é individual. Parar permite escolher outro perfil. Fechar ou Esc encerra o leitor. Nenhuma foto ou gravação é salva pelo aplicativo.
+O histórico registra o IP e o resultado da visualização. Endereços em conflito e câmeras identificadas como não inicializadas ficam indisponíveis. Se o dispositivo não responder, confira o perfil, o canal, a porta web e as permissões da conta.
+
+Versão 4.3.0
+Em Descoberta, clique em Atualizar busca para repetir a busca local ou a mesma faixa. A atualização é manual. Os resultados anteriores continuam visíveis até a conclusão. A seleção acompanha o MAC quando a identificação é inequívoca. O filtro, a ordenação e a visualização são mantidos.
+Abra Mudanças para conferir novos registros, trocas de IP, respostas que passaram a aparecer só no cache ARP e ausências desde a busca anterior. Uma ausência não comprova que a câmera esteja desligada. Trocar de faixa ou de interface inicia outra comparação.
+Exportar CSV salva os registros da busca atual que atendem ao filtro, na ordem da lista. Limpe o filtro para incluir todos. O arquivo usa UTF-8 com BOM e ponto e vírgula. Dados indisponíveis ficam em branco. Para complementar os dados, consulte a ficha antes de exportar. Proteja o arquivo, pois ele pode conter IPs, MACs e números de série.
+Histórico mostra até 500 operações em horário local, com pesquisa e opção de apagar após confirmação. Os registros ficam em %LOCALAPPDATA%\DispositivosEthernet\historico.json e podem conter IPs e faixas. Não são registrados usuários, senhas ou respostas brutas. A aceitação de uma solicitação de manutenção não comprova a conclusão da tarefa no dispositivo.
+
+Versão 4.2.0
+Em Credenciais, escolha Padrão ou Por câmera e selecione ONVIF ou Painel web (CGI). Um perfil por câmera usa o MAC e acompanha mudanças de IP. A opção exige um MAC válido, sem conflito, além de uma resposta direta.
+Salvar perfil guarda os dados nesta sessão. Marque Lembrar no Windows para manter o perfil no Gerenciador de Credenciais do usuário deste computador. Um perfil temporário tem prioridade sobre um perfil anterior do Windows até o encerramento. Use Esquecer perfil e confirme para remover ambos.
+Use os botões de preenchimento na ficha, configuração ou manutenção. Confira o endereço do equipamento antes de enviar. O aplicativo não tenta senhas durante a descoberta. A primeira senha de uma câmera nova é definida separadamente.
+A identificação depende dos dados de inicialização fornecidos pelo SDK ou de uma declaração explícita do dispositivo. Dados ausentes ou contraditórios aparecem como Estado desconhecido. O destaque laranja no mapa indica que falta inicializar. Conflitos de IP têm prioridade em vermelho.
+
+Versão 4.1.2
+A instalação de 32 bits em Arquivos de Programas tem prioridade sobre a do perfil do usuário. A biblioteca e o assistente externo precisam corresponder a uma das versões verificadas.
+Se o mesmo IP aparecer com MACs diferentes, a lista separa os registros e o mapa sinaliza o possível conflito em vermelho. Um registro em cache pode estar desatualizado. Confira as conexões e refaça a busca. Ações direcionadas ao IP ambíguo ficam bloqueadas enquanto o conflito estiver nos resultados.
+Uma confirmação por MAC fica pendente durante a sessão mesmo ao trocar de câmera ou refazer a busca. Para retomar, escolha a interface original e abra Configuração. A releitura da rede exige autenticação novamente. Antes de iniciar outra alteração, conclua a pendência ou confirme o descarte. Descartar não desfaz alterações no dispositivo. Fechar o aplicativo encerra a sessão.
+
+Antes de um novo lançamento, execute apenas um dos comandos na pasta do código-fonte.
+  .\versao.ps1 patch   Atualização habitual (4.0.0 → 4.0.1)
+  .\versao.ps1 minor   Mudança grande (4.0.1 → 4.1.0)
+  .\versao.ps1 major   Mudança muito grande (4.1.0 → 5.0.0)
+O comando atualiza Cargo.toml e Cargo.lock sem criar commit ou tag. Depois, execute .\compilar.ps1.
+Recompilar mantém a versão do executável e do arquivo Codigo-fonte-X.Y.Z.zip.
+
+Em Descoberta, selecione a interface Ethernet ou Wi-Fi do notebook e clique em Buscar dispositivos.
+Em Faixa IPv4, preencha IP inicial (por exemplo, 10.100.20.1) e IP final (10.100.20.255). Os dois extremos fazem parte do intervalo. O limite é de 1.024 endereços por busca. O aplicativo consulta o modelo por DHDiscover e envia ping aos IPs com rota pela interface selecionada e identifica entradas do cache ARP separadamente. Aparelhos que bloqueiam ping podem não aparecer.
+Alterne entre Lista e Mapa de IPs. Na busca local o mapa mostra apenas endereços encontrados. Na busca por faixa, o cinza claro indica ausência de resultado, sem garantir que o IP esteja livre. O verde indica resposta e o cinza escuro indica cache ARP. O sinal + indica vários registros para o endereço. Clique novamente para alternar.
+Selecione um equipamento e escolha Configurar rede ou Manutenção. Em janelas estreitas, use Trocar dispositivo. A troca de câmera limpa as senhas e os dados de configuração em edição. Se já souber o endereço, abra Configuração e informe o IPv4, o IP com porta ou a URL.
+Selecione ONVIF ou Painel web (CGI), informe o usuário e a senha e clique em Ler interfaces.
+Confira a interface e os valores carregados. Clique em Aplicar no equipamento para revisar a alteração e confirmá-la.
+
+O aplicativo usa uma interface nativa em Rust com egui. O mesmo executável inicia um processo auxiliar para as consultas de rede. Uma biblioteca .NET incorporada é carregada a partir de uma cópia privada em %LOCALAPPDATA%\DispositivosEthernet.
+
+Código-fonte
+Para compilar em Windows x64, use uma instalação do Rust com o alvo Windows i686 e seu vinculador configurado e o compilador C# do .NET Framework 4.x. Na pasta do código-fonte, execute compilar.ps1 em uma sessão PowerShell. Os arquivos serão gravados na pasta pacote.
+
+Paleta
+Verde de destaque #00A84B, branco #FFFFFF, fundo #F7F7F7, grafite #333333, texto secundário #5C6576, borda #D4D6DB e seleção #EDEFF5. A referência é a versão instalada do IP Utility, incluindo Style.css e o ícone de atualização. O verde #006F33 garante contraste em botões com texto branco.
+
+Em Configuração, Consultar modelo lê o valor declarado pelo equipamento por ONVIF ou pela API CGI com a conta informada.Clique no olho, informe a conta do painel web e selecione Entrar e consultar para abrir a ficha.
+
+Manutenção
+Selecione a câmera descoberta e a operação na aba Manutenção. A inicialização cria a primeira senha de admin em dispositivos que o SDK reconhece como novos. Ela requer o SDK x86 da versão compatível do IP Utility Next instalado em Arquivos de Programas (x86)\IP Utility ou %USERPROFILE%\IP Utility. Como alternativa, abra o assistente oficial pelo botão da própria aba e selecione o MAC indicado.
+Para restaurar um backup ou atualizar o firmware, informe uma conta ONVIF de manutenção e selecione o arquivo compatível com o modelo e a revisão de hardware. Confira o modelo e a série na revisão antes de confirmar. O equipamento deve oferecer StartSystemRestore ou StartFirmwareUpgrade por HTTP. Use a ficha para conferir a versão depois que a câmera voltar à rede. Um backup pode alterar o IP e as credenciais.
+
+Após aplicar IPv4, o aplicativo procura o MAC da interface por DHDiscover e por resolução ARP ativa quando o destino está na sub-rede. Com DHCP, mostra o endereço observado. Se a câmera demorar ou solicitar reinício, use Verificar rede novamente em Configuração, sem reenviar a alteração.
+
+Em Configuração, leia as interfaces e desmarque DHCP para editar IP, máscara decimal e gateway. Confira os valores antes de confirmar. Pelo CGI, os campos editados seguem juntos. Pelo ONVIF, o gateway IPv4 é do equipamento e é gravado após a confirmação do MAC no endereço solicitado. Se o gateway ficar pendente, a verificação pode ser repetida sem reenviar a mudança de IP.
+
+O reinício interrompe o vídeo temporariamente. Aguarde o retorno do dispositivo antes de repetir o pedido.
+
+
+A busca por faixa consulta o SDK x86 instalado com o IP Utility Next em Arquivos de Programas (x86)\IP Utility ou %USERPROFILE%\IP Utility. A consulta usa o IPv4 da interface selecionada e lotes de até 256 destinos, com limite total de 1.024. Respostas do SDK aparecem identificadas na lista. A comunicação com outras sub-redes depende da conectividade de ida e volta.
+
+
+Em Descoberta, pesquise na lista por parte do IP, MAC ou modelo. Use Ordenar por e selecione Crescente ou Decrescente. Limpar volta a mostrar todos os equipamentos da última busca.
+
+Na busca por faixa, digite o IP inicial para sugerir os três primeiros octetos no IP final. Complete o último octeto e pressione Enter para buscar. O IP final também pode ser editado por inteiro.

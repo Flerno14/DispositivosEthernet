@@ -1,0 +1,176 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+
+// The x86 network worker loads the SDK installed with IP Utility Next.
+internal static class CameraInit {
+    const string Sdk = "dhnetsdk.dll";
+    [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern IntPtr LoadLibraryEx(string file, IntPtr reserved, uint flags);
+    [DllImport(Sdk)] static extern bool CLIENT_Init(IntPtr callback, IntPtr context);
+    [DllImport(Sdk)] static extern void CLIENT_Cleanup();
+    [DllImport(Sdk)] static extern uint CLIENT_GetLastError();
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate void Found(IntPtr device, IntPtr context);
+    [DllImport(Sdk)] static extern bool CLIENT_SearchDevicesByIPs(byte[] query, Found found, IntPtr context, string local, int timeout);
+    [DllImport(Sdk)] static extern bool CLIENT_InitDevAccount(byte[] input, byte[] output, int timeout, string local);
+
+    public sealed class Input { public string local, ip, mac, password, email; }
+    static void Put(byte[] buffer, int offset, int capacity, string text) {
+        byte[] bytes = Encoding.UTF8.GetBytes(text ?? "");
+        if (bytes.Length >= capacity || (text ?? "").IndexOf('\0') >= 0)
+            throw new Exception("Um dos campos excede o tamanho aceito pelo SDK.");
+        bytes.CopyTo(buffer, offset);
+    }
+    static byte[] Sized(int length) {
+        var data = new byte[length];
+        BitConverter.GetBytes(length).CopyTo(data,0);
+        return data;
+    }
+    static string ReadText(IntPtr device, int offset, int size) {
+        return Marshal.PtrToStringAnsi(IntPtr.Add(device,offset),size).Split('\0')[0];
+    }
+    static string NormalMac(string value) {return value.Replace(":", "-").ToUpperInvariant();}
+    // Prefer the machine installation. Never load an unverified binary.
+    internal static IEnumerable<string> Roots() {
+        foreach(var folder in new[]{Environment.SpecialFolder.ProgramFilesX86,Environment.SpecialFolder.UserProfile}){
+            var root=Environment.GetFolderPath(folder);
+            if(!String.IsNullOrEmpty(root))yield return Path.Combine(root,"IP Utility");
+        }
+    }
+    internal static void WithVerifiedFile(IEnumerable<string> roots,string name,Action<string> use,params string[] accepted) {
+        foreach(string root in roots){
+            string file=Path.Combine(root,name);
+            FileStream stream;
+            try {stream=File.OpenRead(file);}
+            catch(IOException){continue;}
+            catch(UnauthorizedAccessException){continue;}
+            using(stream) using(var hash=SHA256.Create()){
+                if(!accepted.Contains(BitConverter.ToString(hash.ComputeHash(stream)).Replace("-","")))continue;
+                use(file);
+                return;
+            }
+        }
+        throw new Exception("IP Utility Next: "+name+" ausente, inacessível ou de versão não validada.");
+    }
+    static readonly string[] UtilityHashes={"677A68715BEBF1FE9D679C7103EE513D08D806F939E81E9B496BD58AB4A32B36","19BA71C31BF90C69BC9322E5E9FA2E3D220C0E0498E234AC157DDE9D63C14EB1"};
+    internal static object Inspect(IEnumerable<string> roots,string name,params string[] hashes){
+        string version="";bool ok=false;
+        try{
+            WithVerifiedFile(roots,name,path=>{
+                ok=true;
+                version=System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileVersion??"";
+            },hashes);
+        }catch(Exception){}
+        bool found=roots.Any(root=>File.Exists(Path.Combine(root,name)));
+        return new {ok,version,state=ok?"SHA-256 validado":found?"Não validado ou inacessível":"Não localizado"};
+    }
+    internal static object Diagnostics(){
+        return new {bits=IntPtr.Size*8,framework=Environment.Version.ToString(),
+            sdk=Inspect(Roots(),Sdk,SdkHash),utility=Inspect(Roots(),"IP Utility.exe",UtilityHashes)};
+    }
+    internal static void Wizard(){
+        WithVerifiedFile(Roots(),"IP Utility.exe",path=>{
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path){WorkingDirectory=Path.GetDirectoryName(path),UseShellExecute=true});
+        },UtilityHashes);
+    }
+    internal const string SdkHash="5875E81E9ED250AE50E31DF06B50855607C6BBDF99F51E8C343C53B90677AB80";
+    // DEVICE_NET_INFO_EX, x86 SDK validated above. Both operations use the same field.
+    const int macOffset=4+64+4+64+64;
+    const int initOffset=macOffset+40+32+4+88+48+128+32+128+64+16+16+12+4+64;
+    static IntPtr library;
+    static void OpenSdk() {
+        if(IntPtr.Size!=4)throw new Exception("O SDK instalado requer o executável de 32 bits.");
+        if(library==IntPtr.Zero){
+            WithVerifiedFile(Roots(),Sdk,dll=>library=LoadLibraryEx(dll,IntPtr.Zero,0x100|0x1000),SdkHash);
+        }
+        if(library==IntPtr.Zero || !CLIENT_Init(IntPtr.Zero,IntPtr.Zero))
+            throw new Exception("Falha ao carregar o SDK do IP Utility Next.");
+    }
+    internal static void Activate(Input r) {
+        OpenSdk();
+        try {
+            var query=Sized(8+256*64);
+            BitConverter.GetBytes(1).CopyTo(query,4);
+            Put(query,8,64,r.ip);
+            int state=-1, reset=0;
+            string sdkMac=null;
+            Found found=delegate(IntPtr p,IntPtr ctx) {
+                // DEVICE_NET_INFO_EX through szNewPassWord (fixed-width Win32 ABI).
+                if(p==IntPtr.Zero || ReadText(p,4,64)!=r.ip || NormalMac(ReadText(p,macOffset,40))!=NormalMac(r.mac)) return;
+                sdkMac=ReadText(p,macOffset,40);
+                reset=Marshal.ReadByte(p,initOffset+1);
+                state=Marshal.ReadByte(p,initOffset)&3;
+            };
+            if(!CLIENT_SearchDevicesByIPs(query,found,IntPtr.Zero,r.local,4000) || state<0)
+                throw new Exception("O SDK não confirmou o IP e o MAC na placa selecionada.");
+            if(state!=1) throw new Exception(state==2?"Esta câmera já foi inicializada.":"A câmera não anunciou suporte à inicialização.");
+            var input=Sized(4+40+128+128+32+64+4);
+            Put(input,4,40,sdkMac);
+            Put(input,44,128,"admin");
+            Put(input,172,128,r.password);
+            if(!string.IsNullOrEmpty(r.email)) {
+                if((reset&2)==0) throw new Exception("Este modelo não anunciou recuperação por e-mail.");
+                Put(input,332,64,r.email);
+            }
+            input[397]=(byte)reset;
+            try {
+                if(!CLIENT_InitDevAccount(input,Sized(4),5000,r.local))
+                    throw new Exception("Inicialização recusada pelo SDK (0x"+CLIENT_GetLastError().ToString("X8")+"). Confira os requisitos de senha e recuperação do modelo.");
+            } finally { Array.Clear(input,0,input.Length); }
+        } finally { CLIENT_Cleanup(); }
+    }
+    // Offsets in DEVICE_NET_INFO_EX for the x86 SDK verified by OpenSdk.
+    const int SerialOffset=364, FirmwareOffset=412, DetailOffset=540, HttpPortOffset=796, ExtendedDetailOffset=879;
+    internal static DiscoveryResult Search(string local,string[] targets) {
+        if(targets==null || targets.Length==0 || targets.Length>1024)throw new Exception("Faixa inválida para o SDK.");
+        var records=new Dictionary<string,Device>();
+        var warnings=new List<string>();
+        OpenSdk();
+        try {
+            for(int start=0;start<targets.Length;start+=256){
+                var batch=targets.Skip(start).Take(256).ToArray();
+                var allowed=new HashSet<string>(batch);
+                var query=Sized(8+256*64);
+                BitConverter.GetBytes(batch.Length).CopyTo(query,4);
+                for(int i=0;i<batch.Length;i++)Put(query,8+i*64,64,batch[i]);
+                Found callback=delegate(IntPtr p,IntPtr context){
+                    if(p==IntPtr.Zero)return;
+                    string ip=ReadText(p,4,64);
+                    if(!allowed.Contains(ip))return;
+                    string kind=ReadText(p,240,32);
+                    string model=ReadText(p,ExtendedDetailOffset,64);
+                    if(string.IsNullOrWhiteSpace(model))model=ReadText(p,DetailOffset,32);
+                    if(string.IsNullOrWhiteSpace(model))model=kind;
+                    int http=(ushort)Marshal.ReadInt16(p,HttpPortOffset);
+                    string root=new UriBuilder("http",ip,http==0?80:http).Uri.AbsoluteUri;
+                    int port=Marshal.ReadInt32(p,68);
+                    var fields=new Dictionary<string,string>{
+                        {"kind",kind},{"serial",ReadText(p,SerialOffset,48)},{"firmware",ReadText(p,FirmwareOffset,128)},
+                        {"mask",ReadText(p,72,64)},{"gateway",ReadText(p,136,64)}
+                    };
+                    int init=Marshal.ReadByte(p,initOffset)&3;
+                    if(init==1 || init==2)fields["initialization"]=init==1?"new":"ready";
+                    if(port>0 && port<=65535)fields["port"]=port.ToString();
+                    var device=new Device {IP=ip,MAC=NormalMac(ReadText(p,200,40)),Model=model,Info=fields,
+                        Source="SDK Intelbras/Dahua",URL=root+"onvif/device_service",WebURL=root};
+                    lock(records)records[device.Identity]=device;
+                };
+                if(!CLIENT_SearchDevicesByIPs(query,callback,IntPtr.Zero,local,5000))
+                    warnings.Add("Falha no lote "+batch[0]+" a "+batch[batch.Length-1]+" (SDK 0x"+CLIENT_GetLastError().ToString("X8")+").");
+                GC.KeepAlive(callback);
+            }
+        } finally {CLIENT_Cleanup();}
+        var result=new DiscoveryResult();
+        result.Devices.AddRange(records.Values);
+        result.Warnings.AddRange(warnings);
+        return result;
+    }
+}
+
+

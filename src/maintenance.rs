@@ -1,0 +1,501 @@
+use super::*;
+
+#[derive(Default)]
+pub(super) struct Form {
+    action: usize,
+    pub user: String,
+    pub password: String,
+    pub(super) repeat: String,
+    pub email: String,
+    pub file: String,
+    pub(super) reviewed: Value,
+    pub(super) check_return: bool,
+    pub(super) review: bool,
+    pub(super) identity: String,
+    pub(super) serial: String,
+    onvif: bool,
+    pub(super) ntp_active: bool,
+    pub(super) disable_ntp: bool,
+    pub(super) original: Value,
+    enabled: bool,
+    server: String,
+    port: String,
+    minutes: String,
+    confirm_ntp: bool,
+}
+
+impl Form {
+    pub(super) fn needs_file(&self) -> bool {
+        matches!(self.action, 1 | 2)
+    }
+    pub(super) fn file_op(&self) -> &'static str {
+        if self.action == 1 {
+            "restore"
+        } else {
+            "firmware"
+        }
+    }
+    pub(super) fn web(&self) -> bool {
+        self.action == 5 || (matches!(self.action, 3 | 4) && !self.onvif)
+    }
+    pub(super) fn load_ntp(&mut self, v: &Value) -> Result<(), String> {
+        self.enabled = v["enabled"].as_bool().ok_or("Modo NTP ausente.")?;
+        self.server = v["server"].as_str().ok_or("Servidor NTP ausente.")?.into();
+        self.port = v["port"].as_u64().ok_or("Porta NTP ausente.")?.to_string();
+        self.minutes = v["minutes"]
+            .as_u64()
+            .ok_or("Intervalo NTP ausente.")?
+            .to_string();
+        self.original = v.clone();
+        self.confirm_ntp = false;
+        Ok(())
+    }
+    pub(super) fn proposal(&self) -> Option<Value> {
+        let server = self.server.trim();
+        let port = self.port.trim().parse::<u16>().ok()?;
+        let minutes = self.minutes.trim().parse::<u16>().ok()?;
+        if port == 0
+            || minutes == 0
+            || server.len() > 253
+            || server.split('.').any(|s| {
+                s.is_empty()
+                    || s.len() > 63
+                    || s.starts_with('-')
+                    || s.ends_with('-')
+                    || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+            || (server.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                && server.parse::<std::net::Ipv4Addr>().is_err())
+        {
+            return None;
+        }
+        Some(json!({"enabled":self.enabled,"server":server,"port":port,"minutes":minutes}))
+    }
+    fn editor(&mut self, ui: &mut egui::Ui) -> bool {
+        let summary = |v: &Value| {
+            format!(
+                "{} · {}:{} · {} min",
+                if v["enabled"] == true {
+                    "Ativo"
+                } else {
+                    "Inativo"
+                },
+                v["server"].as_str().unwrap_or(""),
+                v["port"],
+                v["minutes"]
+            )
+        };
+        ui.label(format!("Atual · {}", summary(&self.original)));
+        if self.confirm_ntp {
+            if let Some(next) = self.proposal() {
+                ui.strong(format!("Proposto · {}", summary(&next)));
+                if !self.enabled {
+                    ui.colored_label(NEW_DEVICE, "O sincronismo automático ficará desativado.");
+                }
+                if ui.button("Editar parâmetros").clicked() {
+                    self.confirm_ntp = false;
+                }
+                return primary(ui, "Confirmar alteração do NTP", self.confirm_ntp);
+            }
+        }
+        ui.checkbox(&mut self.enabled, "Sincronizar automaticamente por NTP");
+        caption(ui, "Servidor NTP · IPv4 ou nome DNS");
+        ui.text_edit_singleline(&mut self.server);
+        ui.horizontal_wrapped(|ui| {
+            for (label, v) in [
+                ("Porta", &mut self.port),
+                ("Intervalo em minutos", &mut self.minutes),
+            ] {
+                ui.vertical(|ui| {
+                    caption(ui, label);
+                    ui.add(egui::TextEdit::singleline(v).desired_width(135.));
+                });
+            }
+        });
+        let next = self.proposal();
+        if next.is_none() {
+            ui.colored_label(
+                NEW_DEVICE,
+                "Informe um servidor válido, porta e intervalo de 1 a 65535.",
+            );
+        }
+        caption(
+            ui,
+            "O fuso horário permanece inalterado. A câmera precisa alcançar o servidor escolhido.",
+        );
+        if primary(
+            ui,
+            "Revisar alterações",
+            next.is_some_and(|v| v != self.original),
+        ) {
+            self.confirm_ntp = true;
+        }
+        false
+    }
+}
+
+const LABELS: [&str; 6] = [
+    "Inicializar câmera",
+    "Restaurar backup",
+    "Atualizar firmware",
+    "Sincronizar hora",
+    "Reiniciar câmera",
+    "Gerenciar NTP",
+];
+const OPS: [&str; 6] = [
+    "initialize",
+    "restore",
+    "firmware",
+    "sync_clock",
+    "reboot",
+    "ntp_apply",
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reviewed_file_bound_to_device_and_action() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut a = App::with_bridge(Bridge {
+            tx,
+            rx: std::sync::mpsc::channel().1,
+        });
+        a.devices=serde_json::from_value(json!([{"ip":"10.0.0.3","mac":"02-00-00-00-00-03","source":"SDK","onvif":"http://10.0.0.3/onvif","web":"http://10.0.0.3","info":{},"model":"M","outside":false}])).unwrap();
+        a.select_device(0);
+        a.maintenance.action = 2;
+        a.maintenance.file = "test.bin".into();
+        a.request("firmware");
+        assert!(rx.try_recv().is_err());
+        let hash = "A".repeat(64);
+        let data = json!({"ip":"10.0.0.3","model":"M","hardware":"H","firmware":"1","serial":"S","artifact":{"sha256":hash,"size":3}});
+        a.receive(Reply {
+            op: "maintenance_identity".into(),
+            result: Ok(data),
+        })
+        .unwrap();
+        a.maintenance.file = "other.bin".into();
+        a.request("firmware");
+        assert!(rx.try_recv().is_err());
+        a.maintenance.file = "test.bin".into();
+        a.request("restore");
+        assert!(rx.try_recv().is_err());
+        a.request("firmware");
+        let r = rx.try_recv().unwrap();
+        assert_eq!(r["fileHash"], hash);
+        assert_eq!(r["reviewedHardware"], "H");
+        a.receive(Reply {
+            op: "firmware".into(),
+            result: Ok(json!({})),
+        })
+        .unwrap();
+        a.maintenance.action = 2;
+        a.maintenance.check_return = true;
+        a.request("maintenance_identity");
+        let r = rx.try_recv().unwrap();
+        assert_eq!(r["serial"], "S");
+        assert!(r.get("file").is_none());
+        a.receive(Reply {
+            op: "maintenance_identity".into(),
+            result: Ok(
+                json!({"ip":"10.0.0.3","serial":"S","hardware":"H","firmware":"2","model":"M"}),
+            ),
+        })
+        .unwrap();
+        assert!(!a.maintenance.review);
+        assert_eq!(a.review.upload.unwrap().2.unwrap()["firmware"], "2");
+    }
+    #[test]
+    fn protocol_defaults_and_ntp_review() {
+        for action in 1..=5 {
+            let f = Form {
+                action,
+                ..Default::default()
+            };
+            assert_eq!(f.web(), action >= 3);
+        }
+        let mut f = Form {
+            action: 5,
+            ..Default::default()
+        };
+        let current = json!({"enabled":true,"server":"time.example.org","port":123,"minutes":60});
+        f.load_ntp(&current).unwrap();
+        assert_eq!(f.proposal().unwrap(), current);
+        f.enabled = false;
+        assert_ne!(f.proposal().unwrap(), current);
+        assert_eq!(f.original, current);
+        for server in [
+            "",
+            "10.0.0.999",
+            "invalid&name",
+            "-x.test",
+            "https://time.example.org",
+        ] {
+            f.server = server.into();
+            assert!(f.proposal().is_none());
+        }
+        f.server = "10.0.0.1".into();
+        assert!(f.proposal().is_some());
+        f.minutes = "0".into();
+        assert!(f.proposal().is_none());
+        f.minutes = "5".into();
+        f.port = "65536".into();
+        assert!(f.proposal().is_none());
+    }
+}
+
+impl App {
+    pub(super) fn maintenance_shortcuts(&mut self, ui: &mut egui::Ui) {
+        if self.chosen.is_none() {
+            return;
+        }
+        ui.add_space(10.);
+        card(ui, |ui| {
+            ui.heading("Manutenção");
+            caption(
+                ui,
+                "Escolha a operação para abrir a tela de revisão e acesso.",
+            );
+            ui.horizontal_wrapped(|ui| {
+                for (action, name) in LABELS.iter().enumerate() {
+                    if ui.button(*name).clicked() {
+                        self.maintenance = Form {
+                            action,
+                            ..Default::default()
+                        };
+                        self.page = Page::Maintenance;
+                    }
+                }
+            });
+        });
+    }
+    pub(super) fn maintenance_ui(&mut self, ui: &mut egui::Ui) {
+        heading(ui, "Manutenção da câmera");
+        self.compatibility_ui(ui);
+        if self.devices.is_empty() {
+            ui.label(
+                "Busque os dispositivos na interface de rede selecionada para escolher a câmera.",
+            );
+            if ui.button("Ir para descoberta").clicked() {
+                self.page = Page::Discovery;
+            }
+            return;
+        }
+        let Some(d) = self.chosen.and_then(|i| self.devices.get(i)) else {
+            caption(ui, "Selecione um dispositivo para continuar.");
+            return;
+        };
+        if d.blocked() {
+            ui.colored_label(Color32::DARK_RED, d.warning());
+            return;
+        }
+        self.review.evidence(ui, d);
+        let mut action = self.maintenance.action;
+        ui.horizontal_wrapped(|ui| {
+            for (i, label) in LABELS.iter().enumerate() {
+                ui.selectable_value(&mut action, i, *label);
+            }
+        });
+        if action != self.maintenance.action {
+            self.maintenance = Form {
+                action,
+                ..Default::default()
+            };
+        }
+        if self.maintenance.review {
+            ui.separator();
+            if action == 5 {
+                ui.strong(format!("NTP · {} · Painel web", d.ip));
+                ui.label(&self.maintenance.identity);
+                if self.maintenance.editor(ui) {
+                    self.request("ntp_apply");
+                    self.maintenance = Form {
+                        action,
+                        ..Default::default()
+                    };
+                } else if ui.button("Cancelar e fechar consulta").clicked() {
+                    self.maintenance = Form {
+                        action,
+                        ..Default::default()
+                    };
+                }
+                return;
+            }
+            ui.strong(format!(
+                "Confirmar {} em {}?",
+                LABELS[action].to_lowercase(),
+                d.ip
+            ));
+            if action > 0 {
+                ui.label(&self.maintenance.identity);
+                if matches!(action, 1 | 2) {
+                    ui.monospace(&self.maintenance.file);
+                    let artifact = &self.maintenance.reviewed["artifact"];
+                    ui.strong(format!("SHA-256 · {} bytes", artifact["size"]));
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(artifact["sha256"].as_str().unwrap_or("—")).monospace(),
+                        )
+                        .wrap(),
+                    );
+                    caption(ui,"O hash identifica o arquivo revisado. Confira a procedência e a compatibilidade com o fabricante.");
+                }
+            }
+            ui.label(match action {
+                0=>"A conta admin será criada com a senha informada.",
+                1=>"O backup substituirá a configuração atual e poderá alterar o IP e as credenciais.",
+                3 if self.maintenance.ntp_active && self.maintenance.web()=>"NTP ativo. Para usar a hora manual, desative o NTP em Gerenciar NTP e consulte novamente.",
+                3 if self.maintenance.web()=>"A câmera receberá a hora local do PC. Confira se os fusos horários coincidem.",
+                3=>"A câmera passará ao modo manual e usará o horário UTC do PC.",
+                4=>"O vídeo e a conexão ficarão temporariamente indisponíveis durante o reinício.",
+                _=>"Confira o modelo e a revisão de hardware. Mantenha a alimentação até o fim da atualização.",
+            });
+            if ui.button("Voltar e revisar").clicked() {
+                self.maintenance.review = false;
+                return;
+            }
+            let mut allowed = true;
+            if action == 3 && self.maintenance.ntp_active {
+                if !self.maintenance.web() {
+                    ui.checkbox(
+                        &mut self.maintenance.disable_ntp,
+                        "Autorizo desativar o NTP e usar o modo manual",
+                    );
+                }
+                allowed = !self.maintenance.web() && self.maintenance.disable_ntp;
+            }
+            if primary(ui, "Confirmar operação", allowed) {
+                self.maintenance.review = false;
+                self.request(OPS[action]);
+                self.maintenance.password.clear();
+                self.maintenance.repeat.clear();
+            }
+            return;
+        }
+        if action == 0 && d.detail("initialization") == "ready" {
+            caption(
+                ui,
+                "A câmera já está inicializada. Se foi restaurada, atualize a busca.",
+            );
+            return;
+        }
+        if action == 0 && ui.button("Usar o assistente do IP Utility Next…").clicked() {
+            self.request("vendor_wizard");
+            return;
+        }
+        let form = &mut self.maintenance;
+        if action == 0 {
+            ui.label(
+                "Primeiro acesso da conta admin pelo SDK do IP Utility Next instalado neste PC.",
+            );
+            caption(ui, "Nova senha de admin");
+        } else {
+            if matches!(action, 3 | 4) {
+                let mut web = form.web();
+                protocol_selector(ui, &mut web);
+                if web != form.web() {
+                    *form = Form {
+                        action,
+                        onvif: !web,
+                        ..Default::default()
+                    };
+                }
+            }
+            let web = form.web();
+            caption(
+                ui,
+                if web {
+                    "Use a conta do painel web com permissão de manutenção. A disponibilidade depende do modelo e firmware."
+                } else {
+                    "Use uma conta ONVIF com permissão de manutenção."
+                },
+            );
+            self.vault.fill(
+                ui,
+                web,
+                Some(d),
+                &mut form.user,
+                &mut form.password,
+                &mut self.status,
+            );
+            caption(
+                ui,
+                if web {
+                    "Usuário do painel web"
+                } else {
+                    "Usuário ONVIF"
+                },
+            );
+            ui.text_edit_singleline(&mut form.user);
+            caption(ui, "Senha");
+        }
+        ui.add(egui::TextEdit::singleline(&mut form.password).password(true));
+        let ready = if action == 0 {
+            caption(ui, "Confirme a nova senha");
+            ui.add(egui::TextEdit::singleline(&mut form.repeat).password(true));
+            caption(ui, "E-mail de recuperação (quando exigido pelo modelo)");
+            ui.text_edit_singleline(&mut form.email);
+            if d.mac.is_empty() {
+                ui.label("Inicialização indisponível até que a descoberta identifique o MAC.");
+            }
+            if !form.repeat.is_empty() && form.repeat != form.password {
+                ui.label("As senhas devem coincidir.");
+            }
+            !d.mac.is_empty() && !form.password.is_empty() && form.password == form.repeat
+        } else if action >= 3 {
+            !form.user.trim().is_empty() && !form.password.is_empty()
+        } else {
+            caption(
+                ui,
+                if action == 1 {
+                    "Backup de configuração compatível com esta câmera"
+                } else {
+                    "Firmware oficial para o modelo e a revisão de hardware"
+                },
+            );
+            if self.review.upload.as_ref().is_some_and(|(mac, old, _)| {
+                mac == &d.mac
+                    && (!mac.is_empty() || old["ip"] == d.ip)
+                    && !different_serial(d.detail("serial"), old["serial"].as_str().unwrap_or(""))
+            }) && primary(
+                ui,
+                "Conferir retorno · somente leitura",
+                !form.user.trim().is_empty() && !form.password.is_empty(),
+            ) {
+                form.check_return = true;
+                self.request("maintenance_identity");
+                return;
+            }
+            ui.text_edit_singleline(&mut form.file);
+            if ui.button("Selecionar arquivo…").clicked() {
+                self.request("pick_file");
+                return;
+            }
+            !form.user.trim().is_empty()
+                && !form.password.is_empty()
+                && !form.file.trim().is_empty()
+        };
+        if primary(
+            ui,
+            if action == 5 {
+                "Consultar NTP"
+            } else {
+                "Revisar operação"
+            },
+            ready,
+        ) {
+            if action == 0 {
+                self.maintenance.review = true;
+            } else {
+                self.maintenance.check_return = false;
+                self.request(if action == 5 {
+                    "ntp_review"
+                } else if action == 3 {
+                    "clock_review"
+                } else {
+                    "maintenance_identity"
+                });
+            }
+        }
+    }
+}

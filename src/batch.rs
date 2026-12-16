@@ -1,0 +1,1428 @@
+use super::*;
+use std::collections::HashSet;
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Operation {
+    #[default]
+    Clock,
+    Reboot,
+}
+impl Operation {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Clock => "Sincronizar hora",
+            Self::Reboot => "Reiniciar câmeras",
+        }
+    }
+    fn warning(self) -> &'static str {
+        match self{
+        Self::Clock=>"Usa o relógio do PC. Confira o fuso local para CGI. Câmeras com NTP ativo ficam fora do ajuste manual.",
+        Self::Reboot=>"Cada câmera ficará temporariamente indisponível. A aceitação do pedido não confirma o retorno do vídeo."
+    }
+    }
+    fn op(self, review: bool) -> &'static str {
+        match (self, review) {
+            (Self::Clock, true) => "clock_review",
+            (Self::Reboot, true) => "maintenance_identity",
+            (Self::Clock, false) => "sync_clock",
+            (Self::Reboot, false) => "reboot",
+        }
+    }
+}
+#[derive(PartialEq, Clone, Copy, Default)]
+enum Stage {
+    #[default]
+    Select,
+    Review,
+    Confirm,
+    Running,
+    Paused,
+    Finished,
+}
+#[derive(PartialEq, Clone, Copy, Default)]
+enum Status {
+    #[default]
+    Waiting,
+    Checked,
+    Approved,
+    Skipped,
+    Sent,
+    Checking,
+    Accepted,
+    Unknown,
+    Done,
+    Failed,
+    Stopped,
+}
+impl Status {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Waiting => "A revisar",
+            Self::Checked => "Identidade consultada",
+            Self::Approved => "Aprovada",
+            Self::Skipped => "Ignorada",
+            Self::Sent => "Em execução",
+            Self::Checking => "Aguardando retorno",
+            Self::Accepted => "Pedido aceito",
+            Self::Unknown => "Sem confirmação",
+            Self::Done => "Concluída",
+            Self::Failed => "Falha",
+            Self::Stopped => "Cancelada",
+        }
+    }
+}
+#[derive(Default)]
+struct Item {
+    onvif: bool,
+    index: usize,
+    status: Status,
+    serial: String,
+    identity: String,
+    note: String,
+    when: String,
+    reason: &'static str,
+    evidence: String,
+    user: String,
+    password: String,
+}
+impl Item {
+    fn clear_login(&mut self) {
+        self.password = String::new();
+        self.user.clear();
+    }
+}
+struct ReturnCheck {
+    index: usize,
+    since: Instant,
+    next: Instant,
+    offline: bool,
+    consecutive: u8,
+}
+#[derive(Default)]
+pub(super) struct Batch {
+    journal: Option<reports::Journal>,
+    marked: HashSet<usize>,
+    items: Vec<Item>,
+    stage: Stage,
+    operation: Operation,
+    cursor: usize,
+    active: Option<usize>,
+    link: Link,
+    stop: bool,
+    discard: bool,
+    skip_wait: bool,
+    wait_extra: u64,
+    checking: Option<ReturnCheck>,
+    paused_at: Option<usize>,
+    saw_offline: bool,
+    pause_clock: bool,
+}
+fn valid_url(d: &Device, address: &str) -> bool {
+    ["http://", "https://"].iter().any(|s| {
+        address.strip_prefix(s).is_some_and(|url| {
+            let host = url.split('/').next().unwrap_or("");
+            !host.contains('@')
+                && host.split(':').next() == Some(d.ip.as_str())
+                && d.ip.parse::<std::net::Ipv4Addr>().is_ok()
+        })
+    })
+}
+fn blocked(d: &Device) -> Option<&'static str> {
+    if d.conflict() {
+        Some("Conflito de IP")
+    } else if !d.detail("inventory_issue").is_empty() {
+        Some("Confira a identidade no inventário")
+    } else if d.detail("initialization") == "new" {
+        Some("Inicialização pendente")
+    } else if matches!(d.source.as_str(), "Cache ARP" | "Resposta ICMP") {
+        Some("Sem identificação da câmera")
+    } else if !valid_url(d, &d.web) && !valid_url(d, &d.onvif) {
+        Some("Endereço incompatível")
+    } else {
+        None
+    }
+}
+impl Batch {
+    pub(super) fn locked(&self) -> bool {
+        matches!(
+            self.stage,
+            Stage::Review | Stage::Confirm | Stage::Running | Stage::Paused
+        )
+    }
+    pub(super) fn pending(&self) -> bool {
+        self.active.is_some()
+    }
+    fn count(&self, status: Status) -> usize {
+        self.items.iter().filter(|i| i.status == status).count()
+    }
+    fn rows(&self, devices: &[Device]) -> Vec<reports::Row> {
+        self.items
+            .iter()
+            .map(|item| {
+                let d = &devices[item.index];
+                let fields = [
+                    item.when.as_str(),
+                    self.operation.label(),
+                    d.ip.as_str(),
+                    d.mac.as_str(),
+                    d.model.as_str(),
+                    if item.serial.is_empty() {
+                        d.detail("serial")
+                    } else {
+                        item.serial.as_str()
+                    },
+                    if item.onvif { "ONVIF" } else { "CGI" },
+                    item.status.label(),
+                    if item.evidence.is_empty() {
+                        item.reason
+                    } else {
+                        item.evidence.as_str()
+                    },
+                    d.detail("alias"),
+                    d.detail("client"),
+                    d.detail("site"),
+                    d.detail("groups"),
+                ];
+                fields.map(str::to_owned)
+            })
+            .collect()
+    }
+    fn checkpoint(
+        &mut self,
+        devices: &[Device],
+        archive: &mut reports::Archive,
+        finished: bool,
+    ) -> Result<(), String> {
+        let rows = self.rows(devices);
+        archive.changed();
+        reports::Journal::write(&mut self.journal, archive.root.as_deref(), rows, finished).map_err(
+            |_| {
+                "Não foi possível salvar o relatório do lote. Confira o armazenamento local."
+                    .to_string()
+            },
+        )
+    }
+    fn monitor(&mut self, index: usize) {
+        let now = Instant::now();
+        let offline = self.paused_at == Some(index) && self.saw_offline;
+        self.stage = Stage::Running;
+        self.paused_at = None;
+        self.items[index].status = Status::Checking;
+        self.checking = Some(ReturnCheck {
+            index,
+            since: now,
+            next: now,
+            offline,
+            consecutive: 0,
+        });
+    }
+    fn advance(&mut self) {
+        self.discard = false;
+        if let Some(n) = self.items.iter().position(|i| i.status == Status::Waiting) {
+            self.cursor = n;
+        } else {
+            self.stage = Stage::Confirm;
+        }
+    }
+    fn decide(&mut self, yes: bool) {
+        let item = &mut self.items[self.cursor];
+        if yes {
+            if item.status != Status::Checked || item.serial.is_empty() {
+                return;
+            }
+            item.status = Status::Approved;
+        } else {
+            item.clear_login();
+            item.status = Status::Skipped;
+            item.when = activity::now();
+            item.reason = "Ignorada na revisão";
+        }
+        self.advance();
+    }
+}
+impl App {
+    fn prepare_batch(&mut self) {
+        if self.batch.stage != Stage::Select
+            || !self.connection().usable()
+            || !self.busy.is_empty()
+            || self.verification.is_some()
+        {
+            return;
+        }
+        let order = DeviceList {
+            sort: self.list.sort,
+            descending: self.list.descending,
+            ..Default::default()
+        }
+        .rows(&self.devices);
+        let rows: Vec<Item> = order
+            .into_iter()
+            .filter(|&i| self.batch.marked.contains(&i) && blocked(&self.devices[i]).is_none())
+            .map(|index| Item {
+                index,
+                ..Default::default()
+            })
+            .collect();
+        if rows.is_empty() {
+            return;
+        }
+        self.batch.link = self.connection();
+        self.batch.items = rows;
+        self.batch.stage = Stage::Review;
+        self.batch.cursor = 0;
+        self.error = false;
+        self.status = "Confira o endereço, o protocolo e a identidade de cada câmera.".into();
+    }
+    fn batch_send(&mut self, n: usize, review: bool) -> Result<(), String> {
+        let link = self.connection();
+        let b = &mut self.batch;
+        if !self.busy.is_empty() || b.active.is_some() || link != b.link || !link.usable() {
+            return Err("Interface indisponível ou alterada.".into());
+        }
+        let item = &mut b.items[n];
+        let d = &self.devices[item.index];
+        if let Some(reason) = blocked(d) {
+            return Err(reason.into());
+        }
+        if item.password.is_empty() || item.user.trim().is_empty() {
+            return Err("Informe as credenciais desta câmera.".into());
+        }
+        if review {
+            if b.stage != Stage::Review || b.cursor != n || item.status != Status::Waiting {
+                return Err("Revisão inválida.".into());
+            }
+        } else if b.stage != Stage::Running
+            || item.status != Status::Approved
+            || item.serial.is_empty()
+        {
+            return Err("Aprovação individual ausente.".into());
+        }
+        let op = b.operation.op(review);
+        let serial = if review {
+            d.detail("serial")
+        } else {
+            &item.serial
+        };
+        let url = if item.onvif { &d.onvif } else { &d.web };
+        if !valid_url(d, url) {
+            return Err("Endereço incompatível com o protocolo selecionado.".into());
+        }
+        let req = json!({"op":op,"mode":if item.onvif{"onvif"}else{"web"},"adapter":link.id,"local":link.ip,"url":url,"previous":d.ip,"mac":d.mac,"serial":serial,
+        "user":item.user.trim(),"password":item.password,"conflicts":self.devices.iter().filter(|d|d.blocked()).map(|d|&d.ip).collect::<Vec<_>>()});
+        if !review {
+            item.status = Status::Sent;
+            item.when = activity::now();
+            b.checkpoint(&self.devices, &mut self.activity.archive, false)?;
+        }
+        self.bridge
+            .tx
+            .send(req)
+            .map_err(|_| "Componente de rede indisponível.")?;
+        if !review {
+            b.items[n].clear_login();
+        }
+        b.active = Some(n);
+        self.busy = op.into();
+        self.error = false;
+        self.status = format!(
+            "{} · {} · {} de {}",
+            if review {
+                "Consultando identidade"
+            } else {
+                b.operation.label()
+            },
+            d.ip,
+            n + 1,
+            b.items.len()
+        );
+        Ok(())
+    }
+    fn start_batch(&mut self) {
+        let b = &mut self.batch;
+        if b.stage != Stage::Confirm
+            || b.count(Status::Approved) == 0
+            || b.items
+                .iter()
+                .any(|i| !matches!(i.status, Status::Approved | Status::Skipped))
+        {
+            return;
+        }
+        b.stage = Stage::Running;
+        b.stop = false;
+        b.discard = false;
+        self.next_batch();
+    }
+    fn next_batch(&mut self) {
+        if self.batch.stage != Stage::Running
+            || self.batch.active.is_some()
+            || self.batch.checking.is_some()
+        {
+            return;
+        }
+        if !self.batch.stop {
+            if let Err(e) = self
+                .batch
+                .checkpoint(&self.devices, &mut self.activity.archive, false)
+            {
+                self.error = true;
+                self.status = e;
+                self.batch.stage = Stage::Paused;
+                return;
+            }
+            if let Some(n) = self
+                .batch
+                .items
+                .iter()
+                .position(|i| i.status == Status::Approved)
+            {
+                match self.batch_send(n, false) {
+                    Ok(()) => return,
+                    Err(msg) => {
+                        let item = &mut self.batch.items[n];
+                        item.status = Status::Failed;
+                        item.note = msg;
+                        item.when = activity::now();
+                        item.reason = "Comando não enviado";
+                    }
+                }
+            }
+        }
+        let b = &mut self.batch;
+        for item in &mut b.items {
+            item.clear_login();
+            if item.status == Status::Approved {
+                item.status = Status::Stopped;
+                item.when = activity::now();
+                item.reason = "Cancelada antes do envio";
+            }
+        }
+        b.stage = Stage::Finished;
+        self.activity.last_batch = Some(reports::csv(&b.rows(&self.devices)));
+        let saved = b.checkpoint(&self.devices, &mut self.activity.archive, true);
+        self.error = b.count(Status::Failed) + b.count(Status::Unknown) > 0;
+        self.status = format!(
+            "{} · {} concluídas · {} aceitas · {} sem confirmação · {} falhas · {} ignoradas · {} canceladas",
+            b.operation.label(),
+            b.count(Status::Done),
+            b.count(Status::Accepted),
+            b.count(Status::Unknown),
+            b.count(Status::Failed),
+            b.count(Status::Skipped),
+            b.count(Status::Stopped)
+        );
+        if let Err(msg) = saved {
+            self.error = true;
+            self.status.push_str(&format!(" {msg}"));
+        }
+        self.clear_ports();
+        self.maintenance = Default::default();
+    }
+    pub(super) fn poll_return(&mut self) {
+        if !self.busy.is_empty() || self.batch.active.is_some() {
+            return;
+        }
+        let Some(check) = &self.batch.checking else {
+            return;
+        };
+        let n = check.index;
+        if self.batch.stop {
+            self.end_monitor(false, "Espera encerrada pelo usuário.");
+            return;
+        }
+        if check.since.elapsed() >= Duration::from_secs(120 + self.batch.wait_extra) {
+            self.end_monitor(false, "Retorno do painel não confirmado no prazo.");
+            return;
+        }
+        if Instant::now() < check.next {
+            return;
+        }
+        let d = &self.devices[self.batch.items[n].index];
+        let url = if valid_url(d, &d.web) {
+            &d.web
+        } else {
+            &d.onvif
+        };
+        let req = json!({"op":"return_status","mode":"web","url":url,"previous":d.ip,"adapter":self.batch.link.id,"local":self.batch.link.ip});
+        if self.bridge.tx.send(req).is_err() {
+            self.end_monitor(false, "Componente indisponível.");
+            return;
+        }
+        self.batch.active = Some(n);
+        self.busy = "return_status".into();
+    }
+    fn end_monitor(&mut self, ok: bool, note: &'static str) {
+        let Some(check) = self.batch.checking.take() else {
+            return;
+        };
+        let b = &mut self.batch;
+        let item = &mut b.items[check.index];
+        item.status = if ok { Status::Done } else { Status::Unknown };
+        item.when = activity::now();
+        item.reason = note;
+        item.note = note.into();
+        let ip = &self.devices[item.index].ip;
+        self.activity.record_for(
+            "return_status",
+            format!("Lote · {ip}"),
+            note,
+            &self.devices[item.index].mac,
+            &item.serial,
+        );
+        self.status = format!("{ip} · {note}");
+        self.error = !ok;
+        if !ok && !b.stop {
+            b.stage = Stage::Paused;
+            b.saw_offline = check.offline;
+            b.paused_at = Some(check.index);
+            if let Err(e) = b.checkpoint(&self.devices, &mut self.activity.archive, false) {
+                self.status = e;
+                self.error = true;
+            }
+        } else {
+            self.next_batch();
+        }
+    }
+    fn return_reply(&mut self, reply: Reply) {
+        let check = self.batch.checking.as_mut().unwrap();
+        let ip = &self.devices[self.batch.items[check.index].index].ip;
+        let online = reply
+            .result
+            .ok()
+            .filter(|data| reply.op == "return_status" && data["ip"] == *ip)
+            .and_then(|v| v["online"].as_bool());
+        match online {
+            None => {
+                self.end_monitor(
+                    false,
+                    "Consulta interrompida. Verifique a interface e o painel.",
+                );
+                return;
+            }
+            Some(false) => {
+                check.offline = true;
+                check.consecutive = 0;
+            }
+            Some(true) if check.offline => check.consecutive += 1,
+            _ => {}
+        }
+        if check.consecutive >= 2 {
+            self.end_monitor(true, "Painel voltou a responder após indisponibilidade.");
+            return;
+        }
+        check.next = Instant::now() + Duration::from_secs(3);
+        self.status = format!(
+            "{ip} · {} · {} s",
+            if check.offline {
+                "Aguardando retorno do painel"
+            } else {
+                "Aguardando interrupção do painel"
+            },
+            check.since.elapsed().as_secs()
+        );
+    }
+    fn resume_remaining(&mut self, stop: bool) {
+        if self.batch.stage != Stage::Paused {
+            return;
+        }
+        self.batch.stage = Stage::Running;
+        self.batch.stop = stop;
+        self.batch.paused_at = None;
+        self.next_batch();
+    }
+    pub(super) fn batch_reply(&mut self, reply: Reply) {
+        let b = &mut self.batch;
+        let Some(n) = b.active.take() else {
+            return;
+        };
+        self.busy.clear();
+        if b.checking.is_some() {
+            self.return_reply(reply);
+            return;
+        }
+        let review = b.stage == Stage::Review;
+        let duplicate = review
+            && reply
+                .result
+                .as_ref()
+                .ok()
+                .and_then(|data| data["serial"].as_str())
+                .is_some_and(|serial| {
+                    b.items.iter().any(|other| {
+                        other.status == Status::Approved
+                            && other.serial.eq_ignore_ascii_case(serial.trim())
+                    })
+                });
+        let item = &mut b.items[n];
+        let d = &self.devices[item.index];
+        let ip = d.ip.clone();
+        if !review {
+            item.when = activity::now();
+        }
+        let unknown = !reply.result.as_ref().is_err_and(|e| e.before_send);
+        let result = reply.result.map_err(|e|e.message).and_then(|data| {
+            if reply.op != b.operation.op(review) {
+                return Err("Resposta incompatível com a operação.".into());
+            }
+            if review {
+                let serial = data["serial"].as_str().unwrap_or("").trim();
+                if duplicate {
+                    return Err("Esta série já foi aprovada em outro endereço do lote.".into());
+                }
+                let known = d.detail("serial").trim();
+                if data["ip"] != ip
+                    || serial.is_empty()
+                    || (!known.is_empty() && !known.eq_ignore_ascii_case(serial))
+                {
+                    return Err("IP ou série divergente. Faça uma nova descoberta.".into());
+                }
+                if b.operation == Operation::Clock && data["clock"].as_str().is_none() {
+                    return Err("A câmera não informou a hora atual.".into());
+                }
+                if b.operation==Operation::Clock && data["ntpActive"]!=false{
+                    return Err("NTP ativo ou modo desconhecido. Revise o relógio em Manutenção ou ignore esta câmera.".into());
+                }
+                item.serial = serial.to_owned();
+                item.identity = format!(
+                    "{} · Série {} · Firmware {}\n{}",
+                    data["model"].as_str().unwrap_or("Modelo não informado"),
+                    serial,
+                    data["firmware"].as_str().unwrap_or("—"),
+                    data["clock"].as_str().unwrap_or("")
+                );
+                item.status = Status::Checked;
+                item.note.clear();
+            } else {
+                item.note = data["message"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or("Sem confirmação da câmera.")?
+                    .into();
+                if b.operation==Operation::Clock && data["beforeSeconds"].is_number()&&data["afterSeconds"].is_number(){
+                    item.evidence=review::clock_text(&data);
+                }
+                item.status = if b.operation==Operation::Reboot{Status::Accepted}else{Status::Done};
+                item.reason=if b.operation==Operation::Reboot{"Reinício aceito, retorno não verificado"}else{"Hora confirmada por releitura"};
+            }
+            Ok(())
+        });
+        let outcome = match result {
+            Err(msg) => {
+                item.clear_login();
+                item.note = msg;
+                if !review && b.operation == Operation::Reboot {
+                    item.note
+                        .push_str(" Confira o retorno da câmera antes de repetir.");
+                }
+                if !review {
+                    item.status = if unknown {
+                        Status::Unknown
+                    } else {
+                        Status::Failed
+                    };
+                    item.reason = if unknown {
+                        "Confira o estado antes de repetir"
+                    } else {
+                        "Falha na execução"
+                    };
+                }
+                self.error = true;
+                self.status = format!("{} · {}", ip, item.note);
+                if item.status == Status::Unknown {
+                    "Sem confirmação"
+                } else {
+                    "Falha"
+                }
+            }
+            Ok(()) if review => {
+                self.status = "Identidade recebida. Revise antes de aprovar.".into();
+                "Revisada"
+            }
+            Ok(()) if b.operation == Operation::Reboot => "Reinício aceito",
+            Ok(()) => "Hora confirmada",
+        };
+        self.activity.record_for(
+            &reply.op,
+            format!("Lote · {ip}"),
+            outcome,
+            &d.mac,
+            if item.serial.is_empty() {
+                d.detail("serial")
+            } else {
+                &item.serial
+            },
+        );
+        if !review {
+            if !b.stop {
+                if item.status == Status::Accepted && !b.skip_wait {
+                    b.monitor(n);
+                    if let Err(e) = b.checkpoint(&self.devices, &mut self.activity.archive, false) {
+                        self.error = true;
+                        self.status = e;
+                        return;
+                    }
+                    self.status =
+                        format!("{ip} · Reinício aceito. Aguardando queda e retorno do painel.");
+                    return;
+                }
+                if item.status == Status::Unknown
+                    || (item.status == Status::Failed && b.pause_clock)
+                {
+                    b.stage = Stage::Paused;
+                    b.paused_at = None;
+                    if let Err(e) = b.checkpoint(&self.devices, &mut self.activity.archive, false) {
+                        self.error = true;
+                        self.status = e;
+                    }
+                    return;
+                }
+            }
+            self.next_batch();
+        }
+    }
+    pub(super) fn stop_batch_ui(&mut self, ui: &mut egui::Ui) {
+        if self.batch.stage == Stage::Running {
+            if self.batch.stop {
+                ui.strong("Parando após a câmera atual…");
+            } else if ui.button("Parar após esta câmera").clicked() {
+                self.batch.stop = true;
+            }
+        }
+    }
+
+    pub(super) fn batch_ui(&mut self, ui: &mut egui::Ui) {
+        heading(ui, "Central de equipamentos");
+        if self.devices.is_empty() {
+            caption(ui, "Faça uma busca para montar o inventário da rede.");
+            if primary(ui, "Ir para descoberta", true) {
+                self.page = Page::Discovery;
+            }
+            return;
+        }
+        if self.batch.stage == Stage::Select {
+            let eligible = self.devices.iter().filter(|d| blocked(d).is_none()).count();
+            let conflicts = self.devices.iter().filter(|d| d.conflict()).count();
+            let new = self
+                .devices
+                .iter()
+                .filter(|d| d.detail("initialization") == "new")
+                .count();
+            ui.horizontal_wrapped(|ui| {
+                for (label, value, color) in [
+                    ("Encontrados", self.devices.len(), INK),
+                    ("Elegíveis", eligible, DARK_GREEN),
+                    ("A inicializar", new, NEW_DEVICE),
+                    ("Em conflito", conflicts, Color32::DARK_RED),
+                ] {
+                    egui::Frame::new()
+                        .fill(Color32::WHITE)
+                        .stroke((1., BORDER))
+                        .inner_margin(10)
+                        .corner_radius(6)
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!("{value}  {label}"))
+                                    .strong()
+                                    .color(color),
+                            );
+                        });
+                }
+            });
+            self.search_ui(ui);
+            self.organization_filters(ui);
+            let rows = self.list.rows(&self.devices);
+            let selected: Vec<_> = DeviceList {
+                sort: self.list.sort,
+                descending: self.list.descending,
+                ..Default::default()
+            }
+            .rows(&self.devices)
+            .into_iter()
+            .filter(|i| self.batch.marked.contains(i))
+            .collect();
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Marcar elegíveis do filtro").clicked() {
+                    self.batch.marked.extend(
+                        rows.iter()
+                            .copied()
+                            .filter(|&i| blocked(&self.devices[i]).is_none()),
+                    );
+                }
+                if ui.button("Desmarcar todos").clicked() {
+                    self.batch.marked.clear();
+                }
+                if ui
+                    .add_enabled(!selected.is_empty(), egui::Button::new("Exportar marcados"))
+                    .clicked()
+                {
+                    self.export_rows(&selected);
+                }
+            });
+            let hidden = self.batch.marked.len()
+                - rows
+                    .iter()
+                    .filter(|i| self.batch.marked.contains(i))
+                    .count();
+            ui.strong(format!(
+                "{} marcados · {} fora do filtro",
+                self.batch.marked.len(),
+                hidden
+            ));
+            card(ui, |ui| {
+                caption(
+                    ui,
+                    "Escolha o protocolo por câmera na revisão. O painel web é o padrão.",
+                );
+                ui.horizontal_wrapped(|ui| {
+                    for op in [Operation::Clock, Operation::Reboot] {
+                        ui.selectable_value(&mut self.batch.operation, op, op.label());
+                    }
+                    if primary(
+                        ui,
+                        "Revisar lote",
+                        !self.batch.marked.is_empty()
+                            && self.connection().usable()
+                            && self.verification.is_none(),
+                    ) {
+                        self.prepare_batch();
+                    }
+                });
+                if self.verification.is_some() {
+                    caption(
+                        ui,
+                        "Conclua ou descarte a confirmação por MAC antes de preparar um lote.",
+                    );
+                } else {
+                    caption(ui, self.batch.operation.warning());
+                }
+            });
+            if self.batch.stage != Stage::Select {
+                return;
+            }
+            if rows.is_empty() {
+                caption(ui, "Nenhum equipamento corresponde ao filtro.");
+            }
+            for i in rows {
+                let d = &self.devices[i];
+                let reason = blocked(d);
+                let mut checked = self.batch.marked.contains(&i);
+                let mut open = false;
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(
+                            reason.is_none(),
+                            egui::Checkbox::new(&mut checked, RichText::new(&d.ip).strong()),
+                        )
+                        .changed()
+                    {
+                        if checked {
+                            self.batch.marked.insert(i);
+                        } else {
+                            self.batch.marked.remove(&i);
+                        }
+                    }
+                    self.list.favorites.button(ui, d);
+                    inventory::labels_ui(ui, d);
+                    ui.strong(&d.model);
+                    ui.monospace(&d.mac);
+                    caption(ui, reason.unwrap_or(&d.source));
+                    open = ui.button("Abrir").clicked();
+                });
+                if open {
+                    self.select_device(i);
+                    self.page = Page::Discovery;
+                    return;
+                }
+                ui.separator();
+            }
+            return;
+        }
+        let b = &mut self.batch;
+        let total = b.items.len();
+        let approved = b.count(Status::Approved);
+        ui.heading(b.operation.label());
+        if b.stage == Stage::Review {
+            let n = b.cursor;
+            let item = &mut b.items[n];
+            let d = &self.devices[item.index];
+            ui.label(format!(
+                "Revisão {} de {total} · {approved} aprovadas",
+                n + 1
+            ));
+            ui.add(egui::ProgressBar::new(n as f32 / total as f32).fill(GREEN));
+            let mut check = false;
+            let mut decision = None;
+            card(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.heading(&d.ip);
+                    inventory::labels_ui(ui, d);
+                    ui.strong(&d.model);
+                    ui.monospace(&d.mac);
+                });
+                if item.status == Status::Waiting {
+                    let mut web = !item.onvif;
+                    protocol_selector(ui, &mut web);
+                    if web == item.onvif {
+                        item.clear_login();
+                        item.note.clear();
+                        item.onvif = !web;
+                    }
+                }
+                caption(ui, if item.onvif { &d.onvif } else { &d.web });
+                if item.status == Status::Checked {
+                    ui.label(&item.identity);
+                    ui.colored_label(NEW_DEVICE, b.operation.warning());
+                    ui.horizontal_wrapped(|ui| {
+                        if primary(ui, "Aprovar esta câmera", true) {
+                            decision = Some(true);
+                        }
+                        if ui.button("Revisar acesso").clicked() {
+                            item.status = Status::Waiting;
+                            item.clear_login();
+                            item.serial.clear();
+                            item.identity.clear();
+                        }
+                    });
+                } else {
+                    caption(ui,"Confirme o destino. Esta etapa consulta a identidade sem executar a alteração.");
+                    self.vault.fill(
+                        ui,
+                        !item.onvif,
+                        Some(d),
+                        &mut item.user,
+                        &mut item.password,
+                        &mut item.note,
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut item.user)
+                                .desired_width(165.)
+                                .hint_text(if item.onvif {
+                                    "Usuário ONVIF"
+                                } else {
+                                    "Usuário web"
+                                }),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut item.password)
+                                .password(true)
+                                .desired_width(165.)
+                                .hint_text("Senha"),
+                        );
+                    });
+                    check = primary(
+                        ui,
+                        "Consultar identidade",
+                        !item.user.trim().is_empty() && !item.password.is_empty(),
+                    );
+                    if !item.note.is_empty() {
+                        ui.label(&item.note);
+                    }
+                }
+                if ui.button("Ignorar esta câmera").clicked() {
+                    decision = Some(false);
+                }
+            });
+            if let Some(yes) = decision {
+                b.decide(yes);
+            }
+            if check {
+                if let Err(e) = self.batch_send(n, true) {
+                    self.status = e;
+                    self.error = true;
+                }
+                return;
+            }
+        } else {
+            let finished = b.stage == Stage::Finished;
+            if b.stage == Stage::Confirm {
+                ui.colored_label(NEW_DEVICE, b.operation.warning());
+                if b.operation == Operation::Reboot {
+                    let mut wait = !b.skip_wait;
+                    ui.checkbox(
+                        &mut wait,
+                        "Aguardar a queda e o retorno do painel antes da próxima câmera",
+                    );
+                    b.skip_wait = !wait;
+                    if wait {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Limite por câmera");
+                            for (extra, label) in [(0, "2 min"), (60, "3 min"), (180, "5 min")] {
+                                ui.selectable_value(&mut b.wait_extra, extra, label);
+                            }
+                        });
+                        caption(ui,"A fila pausa se o painel não voltar a responder duas vezes após a interrupção. Confira o vídeo separadamente.");
+                    } else {
+                        ui.colored_label(NEW_DEVICE,"A fila avançará assim que o pedido for aceito. Várias câmeras podem ficar indisponíveis juntas.");
+                    }
+                } else {
+                    ui.checkbox(
+                        &mut b.pause_clock,
+                        "Pausar também em falhas de sincronização",
+                    );
+                    caption(ui, "Um resultado sem confirmação sempre pausa a fila.");
+                }
+                ui.strong(format!("{approved} de {total} aprovadas · somente as aprovadas serão executadas, uma por vez."));
+                if primary(
+                    ui,
+                    &format!("Confirmar execução em {approved} câmera(s)"),
+                    approved > 0,
+                ) {
+                    self.start_batch();
+                    return;
+                }
+            } else {
+                let done = b.count(Status::Done);
+                let failed = b.count(Status::Failed);
+                let accepted = b.count(Status::Accepted);
+                let unknown = b.count(Status::Unknown);
+                let processed = done
+                    + failed
+                    + accepted
+                    + unknown
+                    + b.count(Status::Skipped)
+                    + b.count(Status::Stopped);
+                ui.add(egui::ProgressBar::new(processed as f32 / total as f32).fill(GREEN));
+                ui.strong(format!(
+                    "{done} concluídas · {accepted} aceitas · {unknown} sem confirmação · {failed} falhas · {} ignoradas · {} canceladas",
+                    b.count(Status::Skipped),
+                    b.count(Status::Stopped)
+                ));
+                if let Some(check) = &b.checking {
+                    let seconds = 120 + b.wait_extra;
+                    ui.label(format!(
+                        "Verificando {} · {} s restantes",
+                        self.devices[b.items[check.index].index].ip,
+                        seconds.saturating_sub(check.since.elapsed().as_secs())
+                    ));
+                    if ui
+                        .button("Interromper espera e cancelar restantes")
+                        .clicked()
+                    {
+                        b.stop = true;
+                    }
+                }
+                if b.stage == Stage::Paused {
+                    ui.colored_label(NEW_DEVICE,"Fila pausada. Confira a câmera antes de seguir. Nenhuma alteração será repetida.");
+                    if let Some(index) = b.paused_at {
+                        if ui.button("Verificar retorno novamente").clicked() {
+                            b.monitor(index);
+                            return;
+                        }
+                    }
+                    if ui
+                        .button(if approved > 0 {
+                            "Continuar com as próximas aprovadas"
+                        } else {
+                            "Finalizar relatório"
+                        })
+                        .clicked()
+                    {
+                        self.resume_remaining(false);
+                        return;
+                    }
+                    if approved > 0 && ui.button("Cancelar restantes").clicked() {
+                        self.resume_remaining(true);
+                        return;
+                    }
+                }
+                if finished
+                    && primary(
+                        ui,
+                        "Exportar relatório do lote · CSV",
+                        self.activity.last_batch.is_some(),
+                    )
+                {
+                    self.export_batch();
+                    return;
+                }
+                if finished && ui.button("Preparar outro lote").clicked() {
+                    self.batch = Batch::default();
+                    return;
+                }
+            }
+            let mut revisit = None;
+            for (n, item) in b.items.iter().enumerate() {
+                let d = &self.devices[item.index];
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(&d.ip);
+                    ui.label(&d.model);
+                    ui.monospace(&d.mac);
+                    if !item.serial.is_empty() {
+                        caption(ui, if item.onvif { "ONVIF" } else { "CGI" });
+                        caption(ui, &format!("Série {}", item.serial));
+                    }
+                    let color = match item.status {
+                        Status::Done | Status::Approved => DARK_GREEN,
+                        Status::Failed | Status::Unknown => Color32::DARK_RED,
+                        _ => SLATE,
+                    };
+                    ui.colored_label(color, item.status.label());
+                    if b.stage == Stage::Confirm && ui.button("Revisar novamente").clicked() {
+                        revisit = Some(n);
+                    }
+                });
+                if !item.note.is_empty() {
+                    caption(ui, &item.note);
+                }
+            }
+            if let Some(n) = revisit {
+                b.items[n] = Item {
+                    index: b.items[n].index,
+                    ..Default::default()
+                };
+                b.cursor = n;
+                b.stage = Stage::Review;
+            }
+        }
+        let b = &mut self.batch;
+        if matches!(b.stage, Stage::Review | Stage::Confirm) {
+            ui.separator();
+            if b.discard {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Confirmar descarte do lote").clicked() {
+                        self.batch = Batch::default();
+                        self.status = "Lote descartado sem executar alterações.".into();
+                    } else if ui.button("Voltar").clicked() {
+                        self.batch.discard = false;
+                    }
+                });
+            } else if ui.button("Descartar lote").clicked() {
+                b.discard = true;
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn interruption_keeps_previous_result_without_resend() {
+        use std::fs;
+        let (mut app, rx) = setup(Operation::Clock);
+        let path = std::env::temp_dir().join(format!(
+            "batch-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        app.activity = activity::Activity::from_path(Some(path.clone()));
+        app.prepare_batch();
+        for sn in ["a", "b", "c"] {
+            check(&mut app, &rx, sn);
+            app.batch.decide(true);
+        }
+        app.start_batch();
+        assert_eq!(rx.try_recv().unwrap()["serial"], "a");
+        app.receive(Reply {
+            op: "sync_clock".into(),
+            result: Ok(json!({"message":"ok"})),
+        })
+        .unwrap();
+        assert_eq!(rx.try_recv().unwrap()["serial"], "b");
+        drop(app);
+        let root = path.with_extension("lotes");
+        let file = fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().unwrap() == "json")
+            .unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("sample") && !text.contains("synthetic"));
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["rows"][0][7], "Concluída");
+        assert_eq!(v["rows"][1][7], "Em execução");
+        assert_eq!(v["rows"][2][7], "Aprovada");
+        let (mut reopened, requests) = setup(Operation::Clock);
+        reopened.activity = activity::Activity::from_path(Some(path.clone()));
+        let ctx = egui::Context::default();
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| reopened.history_ui(ui));
+        });
+        assert!(requests.try_recv().is_err() && reopened.batch.items.is_empty());
+        fs::remove_file(file.with_extension("active")).unwrap();
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(root).unwrap();
+        fs::remove_file(path.with_extension("lock")).unwrap();
+        fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn regression551_clock_timeout() {
+        let (mut a, rx) = setup(Operation::Clock);
+        a.prepare_batch();
+        for sn in ["a", "b", "c"] {
+            check(&mut a, &rx, sn);
+            a.batch.decide(true);
+        }
+        a.start_batch();
+        assert_eq!(rx.try_recv().unwrap()["serial"], "a");
+        a.receive(Reply {
+            op: "sync_clock".into(),
+            result: Err("The operation has timed out.".into()),
+        })
+        .unwrap();
+        assert_eq!(a.batch.count(Status::Unknown), 1);
+        assert!(rx.try_recv().is_err());
+    }
+    use super::*;
+    use std::sync::mpsc::{channel, Receiver};
+    fn setup(operation: Operation) -> (App, Receiver<Value>) {
+        let (tx, rx) = channel();
+        let mut app = App::with_bridge(Bridge {
+            tx,
+            rx: channel().1,
+        });
+        app.links.push(Link {
+            id: "local".into(),
+            ip: "10.0.0.8".into(),
+            up: true,
+            ..Default::default()
+        });
+        app.page = Page::Batch;
+        app.devices = (1..=3)
+            .map(|n| Device {
+                ip: format!("10.0.0.{n}"),
+                web: format!("http://10.0.0.{n}/"),
+                onvif: format!("http://10.0.0.{n}/onvif/device_service"),
+                mac: format!("02-00-00-00-00-0{n}"),
+                model: "Test".into(),
+                source: "ONVIF".into(),
+                outside: false,
+                info: Default::default(),
+            })
+            .collect();
+        app.batch.operation = operation;
+        app.batch.marked.extend(0..3);
+        (app, rx)
+    }
+    fn check(app: &mut App, rx: &Receiver<Value>, sn: &str) {
+        let n = app.batch.cursor;
+        let item = &mut app.batch.items[n];
+        let ip = app.devices[item.index].ip.clone();
+        item.user = "synthetic".into();
+        item.password = "sample".into();
+        app.batch_send(n, true).unwrap();
+        let cmd = rx.try_recv().unwrap();
+        assert_eq!(cmd["op"], app.batch.operation.op(true));
+        app.receive(Reply {
+            op: cmd["op"].as_str().unwrap().into(),
+            result: Ok(json!({"ip":ip,"serial":sn,"clock":"UTC","ntpActive":false,"model":"IPC"})),
+        })
+        .unwrap();
+    }
+    fn render(app: &mut App) {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(525., 430.),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.batch_ui(ui));
+            },
+        );
+    }
+    #[test]
+    fn explicit_review_only_and_failure_isolated() {
+        let (mut app, rx) = setup(Operation::Clock);
+        app.prepare_batch();
+        app.batch.decide(true);
+        app.start_batch();
+        assert!(rx.try_recv().is_err() && app.batch.cursor == 0);
+        check(&mut app, &rx, "a");
+        render(&mut app);
+        app.batch.decide(true);
+        app.batch.decide(false);
+        check(&mut app, &rx, "c");
+        app.batch.decide(true);
+        render(&mut app);
+        assert!(rx.try_recv().is_err() && app.batch.stage == Stage::Confirm);
+        app.start_batch();
+        let first = rx.try_recv().unwrap();
+        assert_eq!(first["serial"], "a");
+        assert_eq!(first["op"], "sync_clock");
+        assert_eq!(first["mode"], "web");
+        assert!(rx.try_recv().is_err());
+        app.receive(Reply {
+            op: "sync_clock".into(),
+            result: Err(bridge::Failure::rejected("indisponível".into())),
+        })
+        .unwrap();
+        let next = rx.try_recv().unwrap();
+        assert_eq!(next["serial"], "c");
+        app.receive(Reply {
+            op: "sync_clock".into(),
+            result: Ok(json!({"message":"ok"})),
+        })
+        .unwrap();
+        assert_eq!(app.batch.count(Status::Failed), 1);
+        assert_eq!(app.batch.count(Status::Done), 1);
+        assert_eq!(app.batch.count(Status::Skipped), 1);
+        assert!(
+            app.batch.stage == Stage::Finished
+                && app.batch.items.iter().all(|i| i.password.is_empty())
+        );
+        render(&mut app);
+    }
+    #[test]
+    fn reboot_waits_for_interruption_and_two_responses() {
+        let (mut a, rx) = running_reboot();
+        for online in [true, true, false, true, false, true] {
+            probe(&mut a, &rx, online);
+            assert!(rx.try_recv().is_err());
+        }
+        probe(&mut a, &rx, true);
+        let second = rx.try_recv().unwrap();
+        assert_eq!(second["op"], "reboot");
+        assert_eq!(second["serial"], "b");
+        assert_eq!(a.batch.count(Status::Done), 1);
+    }
+    fn running_reboot() -> (App, Receiver<Value>) {
+        let (mut a, rx) = setup(Operation::Reboot);
+        a.prepare_batch();
+        for serial in ["a", "b", "c"] {
+            check(&mut a, &rx, serial);
+            a.batch.decide(true);
+        }
+        a.start_batch();
+        assert_eq!(rx.try_recv().unwrap()["serial"], "a");
+        a.receive(Reply {
+            op: "reboot".into(),
+            result: Ok(json!({"message":"aceito"})),
+        })
+        .unwrap();
+        assert!(a.batch.checking.is_some() && rx.try_recv().is_err());
+        (a, rx)
+    }
+    fn probe(a: &mut App, rx: &Receiver<Value>, online: bool) {
+        a.batch.checking.as_mut().unwrap().next = Instant::now();
+        a.poll_return();
+        let cmd = rx.try_recv().unwrap();
+        assert_eq!(cmd["op"], "return_status");
+        assert!(cmd.get("password").is_none() && cmd.get("user").is_none());
+        a.receive(Reply {
+            op: "return_status".into(),
+            result: Ok(json!({"ip":cmd["previous"],"online":online})),
+        })
+        .unwrap();
+    }
+    #[test]
+    fn resume_monitor_only_and_export_without_secrets() {
+        let (mut a, rx) = running_reboot();
+        probe(&mut a, &rx, false);
+        a.batch.checking.as_mut().unwrap().since = Instant::now() - Duration::from_secs(121);
+        a.poll_return();
+        assert!(a.batch.stage == Stage::Paused && rx.try_recv().is_err());
+        render(&mut a);
+        a.batch.monitor(0);
+        probe(&mut a, &rx, true);
+        probe(&mut a, &rx, true);
+        assert_eq!(rx.try_recv().unwrap()["serial"], "b");
+        a.devices[0].model = "=test".into();
+        a.receive(Reply {
+            op: "reboot".into(),
+            result: Err("private raw error".into()),
+        })
+        .unwrap();
+        assert!(a.batch.stage == Stage::Paused && rx.try_recv().is_err());
+        a.resume_remaining(true);
+        assert!(
+            a.batch.stage == Stage::Finished && a.batch.items.iter().all(|i| i.password.is_empty())
+        );
+        let (csv, n) = a.activity.last_batch.as_ref().unwrap();
+        assert_eq!(*n, 3);
+        assert_eq!(csv.lines().count(), 4);
+        for word in ["Concluída", "Sem confirmação", "Cancelada", "'=test"] {
+            assert!(csv.contains(word));
+        }
+        for word in ["synthetic", "sample", "private raw error"] {
+            assert!(!csv.contains(word));
+        }
+        a.batch = Default::default();
+        a.export_batch();
+        assert_eq!(rx.try_recv().unwrap()["report"], true);
+    }
+    #[test]
+    fn continue_after_timeout_never_resends_write() {
+        let (mut a, rx) = running_reboot();
+        a.batch.checking.as_mut().unwrap().since = Instant::now() - Duration::from_secs(121);
+        a.poll_return();
+        a.resume_remaining(false);
+        assert_eq!(rx.try_recv().unwrap()["serial"], "b");
+        assert!(rx.try_recv().is_err());
+    }
+    #[test]
+    fn stop_reboot_after_current() {
+        let (mut app, rx) = setup(Operation::Reboot);
+        app.prepare_batch();
+        for sn in ["a", "b", "c"] {
+            check(&mut app, &rx, sn);
+            app.batch.decide(true);
+        }
+        app.start_batch();
+        assert_eq!(rx.try_recv().unwrap()["op"], "reboot");
+        app.batch.stop = true;
+        app.receive(Reply {
+            op: "reboot".into(),
+            result: Ok(json!({"message":"aceito"})),
+        })
+        .unwrap();
+        assert!(rx.try_recv().is_err());
+        assert_eq!(app.batch.count(Status::Stopped), 2);
+        assert!(app.batch.items.iter().all(|i| i.password.is_empty()));
+    }
+    #[test]
+    fn clock_batch_preserves_ntp_and_protocol() {
+        let (mut app, rx) = setup(Operation::Clock);
+        app.prepare_batch();
+        let item = &mut app.batch.items[0];
+        item.user = "test".into();
+        item.password = "sample".into();
+        let ip = app.devices[item.index].ip.clone();
+        app.batch_send(0, true).unwrap();
+        let req = rx.try_recv().unwrap();
+        assert_eq!(req["mode"], "web");
+        assert_eq!(req["previous"], ip);
+        app.receive(Reply {
+            op: "clock_review".into(),
+            result: Ok(json!({"ip":ip,"serial":"A","clock":"local","ntpActive":true})),
+        })
+        .unwrap();
+        app.batch.decide(true);
+        assert_eq!(app.batch.cursor, 0);
+        assert!(app.batch.items[0].status == Status::Waiting && rx.try_recv().is_err());
+        app.batch.items[0].onvif = true;
+        app.batch.items[0].user = "test".into();
+        app.batch.items[0].password = "sample".into();
+        app.batch_send(0, true).unwrap();
+        assert_eq!(rx.try_recv().unwrap()["mode"], "onvif");
+    }
+    #[test]
+    fn reject_conflict_mismatch_and_duplicate() {
+        let (mut app, rx) = setup(Operation::Reboot);
+        app.devices[2].info.insert("conflict".into(), "true".into());
+        app.devices[0]
+            .info
+            .insert("serial".into(), "expected".into());
+        app.prepare_batch();
+        assert_eq!(app.batch.items.len(), 2);
+        check(&mut app, &rx, "wrong");
+        app.batch.decide(true);
+        assert!(app.batch.cursor == 0 && app.batch.items[0].password.is_empty());
+        check(&mut app, &rx, "expected");
+        app.batch.decide(true);
+        check(&mut app, &rx, "expected");
+        app.batch.decide(true);
+        assert!(app.batch.items[1].status == Status::Waiting);
+        app.batch.decide(false);
+        app.links[0].id = "other".into();
+        app.start_batch();
+        assert!(rx.try_recv().is_err());
+        assert_eq!(app.batch.count(Status::Failed), 1);
+    }
+}

@@ -1,0 +1,274 @@
+use super::*;
+#[cfg(test)]
+mod tests;
+use std::{
+    fs::{File, OpenOptions},
+    io::{BufRead, Read},
+    net::{Ipv4Addr, UdpSocket},
+    os::windows::fs::OpenOptionsExt,
+    path::PathBuf,
+    ptr,
+};
+use windows_sys::Win32::Security::Cryptography::*;
+
+const SHA: &str = "3256173f3f8bffd7df12227c68adf68025edb1832273a9530688a7bb1ed8edec";
+const MISSING:&str="Componente RTSP indisponível. Execute Preparar-RTSP.ps1 neste perfil do Windows 64 bits ou use CGI.";
+const INTERRUPTED: &str =
+    "Sem vídeo RTSP. Confira acesso, canal, perfil, porta e caminho da câmera.";
+
+fn executable() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(|p| PathBuf::from(p).join(r"DispositivosEthernet\video\9.0.2\ffmpeg.exe"))
+}
+pub(crate) fn diagnosis() -> String {
+    let Some(path) = executable() else {
+        return "Pasta local indisponível".into();
+    };
+    match File::open(path) {
+        Ok(mut f) => {
+            if verify(&mut f).is_ok() {
+                "9.0.2 · SHA-256 validado".into()
+            } else {
+                "Arquivo não validado".into()
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "Não localizado".into(),
+        Err(_) => "Arquivo inacessível".into(),
+    }
+}
+pub(super) fn installed() -> bool {
+    executable().is_some_and(|p| p.is_file())
+}
+
+// The file stays locked against replacement until the decoder starts.
+fn verify(file: &mut File) -> Result<(), String> {
+    if digest(file)? != SHA {
+        return Err("O componente de vídeo não passou na verificação SHA-256.".into());
+    }
+    Ok(())
+}
+pub(crate) fn digest(mut file: impl Read) -> Result<String, String> {
+    let err = "O componente de vídeo não passou na verificação SHA-256.";
+    let mut alg = ptr::null_mut();
+    let mut hash = ptr::null_mut();
+    let mut digest = [0u8; 32];
+    let mut buf = vec![0u8; 256 * 1024];
+    unsafe {
+        if BCryptOpenAlgorithmProvider(&mut alg, BCRYPT_SHA256_ALGORITHM, ptr::null(), 0) < 0 {
+            return Err(err.into());
+        }
+        let result = (|| -> Result<(), String> {
+            if BCryptCreateHash(alg, &mut hash, ptr::null_mut(), 0, ptr::null(), 0, 0) < 0 {
+                return Err(err.into());
+            }
+            loop {
+                let n = file.read(&mut buf).map_err(|_| err)?;
+                if n == 0 {
+                    break;
+                }
+                if BCryptHashData(hash, buf.as_ptr(), n as u32, 0) < 0 {
+                    return Err(err.into());
+                }
+            }
+            if BCryptFinishHash(hash, digest.as_mut_ptr(), 32, 0) < 0 {
+                return Err(err.into());
+            }
+            Ok(())
+        })();
+        if !hash.is_null() {
+            BCryptDestroyHash(hash);
+        }
+        BCryptCloseAlgorithmProvider(alg, 0);
+        result?;
+    }
+    Ok(digest
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>())
+}
+fn escape(value: &str) -> String {
+    let mut out = String::new();
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+pub(super) fn path(p: &Preview) -> Result<String, String> {
+    if p.port == 0 || !(1..=256).contains(&p.channel) {
+        return Err("Confira o canal e a porta RTSP.".into());
+    }
+    let text = if p.custom {
+        p.path.trim().to_owned()
+    } else {
+        format!(
+            "/cam/realmonitor?channel={}&subtype={}",
+            p.channel,
+            p.profile.min(1)
+        )
+    };
+    if !text.starts_with('/')
+        || text.starts_with("//")
+        || text.contains("://")
+        || text.len() > 512
+        || !text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._~-?&=%:+,;".contains(&b))
+    {
+        return Err(
+            "Use apenas o caminho iniciado por /, sem IP, credenciais, espaços ou aspas.".into(),
+        );
+    }
+    Ok(text)
+}
+fn script(p: &Preview, ip: Ipv4Addr) -> Result<String, String> {
+    let user = p.user.trim();
+    if user.is_empty()
+        || p.password.is_empty()
+        || user.contains(':')
+        || user.chars().chain(p.password.chars()).any(char::is_control)
+    {
+        return Err("Confira o usuário e a senha do vídeo.".into());
+    }
+    let url = format!(
+        "rtsp://{}:{}@{}:{}{}",
+        escape(user),
+        escape(&p.password),
+        ip,
+        p.port,
+        path(p)?
+    );
+    if url.len() > 1800 {
+        return Err("Endereço RTSP muito longo.".into());
+    }
+    // ffconcat is generated entirely here. No user-supplied directive or filename.
+    Ok(format!("ffconcat version 1.0\nfile '{url}'\noption rtsp_transport tcp\noption allowed_media_types video\noption timeout 8000000\noption analyzeduration 1500000\noption probesize 3000000\n"))
+}
+
+fn header(input: &mut impl BufRead) -> Result<String, String> {
+    let mut line = String::new();
+    input
+        .take(48)
+        .read_line(&mut line)
+        .map_err(|_| INTERRUPTED)?;
+    if !line.ends_with('\n') {
+        return Err(INTERRUPTED.into());
+    }
+    Ok(line.trim().into())
+}
+fn frame(input: &mut impl BufRead) -> Result<egui::ColorImage, String> {
+    if header(input)? != "P6" {
+        return Err(INTERRUPTED.into());
+    }
+    let dimensions = header(input)?;
+    let mut dims = dimensions.split_whitespace().map(|v| v.parse::<usize>());
+    let (Some(Ok(w)), Some(Ok(h)), None) = (dims.next(), dims.next(), dims.next()) else {
+        return Err(INTERRUPTED.into());
+    };
+    if w == 0 || h == 0 || w > 1280 || h > 720 || header(input)? != "255" {
+        return Err("Quadro de vídeo inválido.".into());
+    }
+    let mut rgb = vec![0u8; w * h * 3];
+    input.read_exact(&mut rgb).map_err(|_| INTERRUPTED)?;
+    Ok(egui::ColorImage::from_rgb([w, h], &rgb))
+}
+pub(super) fn receive(
+    mut input: impl BufRead,
+    mut show: impl FnMut(egui::ColorImage),
+) -> Result<(), String> {
+    loop {
+        show(frame(&mut input)?);
+    }
+}
+fn decoder(path: &std::path::Path, small: bool) -> Command {
+    let filter = if small {
+        "fps=6,scale=w='min(iw,640)':h='min(ih,360)':force_original_aspect_ratio=decrease:flags=fast_bilinear"
+    } else {
+        "fps=12,scale=w='min(iw,1280)':h='min(ih,720)':force_original_aspect_ratio=decrease:flags=fast_bilinear"
+    };
+    let mut cmd = Command::new(path);
+    cmd.creation_flags(0x08000000)
+        .env_remove("FFREPORT")
+        .env_remove("HTTP_PROXY")
+        .env_remove("HTTPS_PROXY")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "info",
+            "-nostats",
+            "-threads",
+            "2",
+            "-nostdin",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-protocol_whitelist",
+            "pipe,rtsp,tcp,rtp",
+            "-analyzeduration",
+            "1500000",
+            "-probesize",
+            "3000000",
+            "-i",
+            "pipe:0",
+            "-map",
+            "0:v:0",
+            "-an",
+            "-sn",
+            "-dn",
+            "-vf",
+            filter,
+            "-c:v",
+            "ppm",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "image2pipe",
+            "pipe:1",
+        ]);
+    cmd
+}
+pub(super) fn start(p: &Preview, link: &Link, ctx: egui::Context) -> Result<Stream, String> {
+    let ip = p
+        .device
+        .ip
+        .parse::<Ipv4Addr>()
+        .map_err(|_| "Endereço IPv4 inválido.")?;
+    if p.device.conflict()
+        || !p.device.detail("inventory_issue").is_empty()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || ip.is_broadcast()
+        || !link.usable()
+    {
+        return Err("Confira a identidade e a conexão do equipamento.".into());
+    }
+    let input = script(p, ip)?;
+    // Query Windows routing without sending a datagram.
+    let route = UdpSocket::bind("0.0.0.0:0")
+        .and_then(|s| {
+            s.connect((ip, p.port))?;
+            s.local_addr()
+        })
+        .map_err(|_| "Sem rota para a câmera.")?;
+    if route.ip().to_string() != link.ip {
+        return Err("A rota do Windows usa outra interface. Confira a conexão selecionada.".into());
+    }
+    let exe = executable().ok_or(MISSING)?;
+    let mut file = OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&exe)
+        .map_err(|_| MISSING)?;
+    verify(&mut file)?;
+    let child = decoder(&exe, p.small)
+        .spawn()
+        .map_err(|_| "O Windows não iniciou o decodificador RTSP.")?;
+    Stream::attach(child, input.as_bytes(), true, p.small, ctx)
+}
