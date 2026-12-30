@@ -55,6 +55,7 @@ impl App {
         if self.page == page || !self.busy.is_empty() || self.confirm || self.batch.locked() {
             return;
         }
+        self.activity.clear = false;
         self.review_login = Default::default();
         self.vault.reset();
         self.maintenance = Default::default();

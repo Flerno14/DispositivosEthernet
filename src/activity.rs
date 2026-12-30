@@ -28,6 +28,17 @@ struct Event {
     result: String,
 }
 
+fn needs_attention(result: &str) -> bool {
+    [
+        "Falha",
+        "Parcial",
+        "Pendente",
+        "Sem confirmação",
+        "Interrompida",
+    ]
+    .iter()
+    .any(|prefix| result.starts_with(prefix))
+}
 #[derive(Default)]
 pub(super) struct Activity {
     pub(super) archive: reports::Archive,
@@ -36,7 +47,8 @@ pub(super) struct Activity {
     unsaved: usize,
     path: Option<PathBuf>,
     search: String,
-    clear: bool,
+    pub(super) clear: bool,
+    attention: bool,
     warning: String,
     target: String,
     pub(super) refreshed: String,
@@ -650,39 +662,51 @@ impl App {
         heading(ui, "Histórico de operações");
         caption(ui, &format!("Perfil de busca · {}", self.profiles.label()));
         self.reports_ui(ui);
+        ui.separator();
         let a = &mut self.activity;
-        caption(
-            ui,
-            "Últimas 500 operações neste perfil do Windows · horário local",
-        );
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(format!("Operações · {}", a.events.len()));
+            caption(ui, "Até 500 registros · hora local");
+            ui.menu_button("Gerenciar", |ui| {
+                if ui
+                    .add_enabled(
+                        !a.events.is_empty(),
+                        egui::Button::new(
+                            RichText::new("Apagar histórico…").color(Color32::DARK_RED),
+                        ),
+                    )
+                    .clicked()
+                {
+                    a.clear = true;
+                    ui.close_menu();
+                }
+            });
+        });
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut a.search)
-                    .hint_text("Data, operação, IP, MAC ou resultado")
-                    .desired_width(270.),
-            );
-            if ui.button("Limpar filtro").clicked() {
+                    .hint_text("Buscar no histórico")
+                    .desired_width((ui.available_width() - 250.).clamp(160., 360.)),
+            )
+            .on_hover_text("Data, operação, IP, MAC, série ou resultado");
+            ui.toggle_value(&mut a.attention, "Requer atenção");
+            if ui.button("Limpar filtros").clicked() {
                 a.search.clear();
-            }
-            if ui
-                .button(RichText::new("Apagar histórico").color(Color32::DARK_RED))
-                .clicked()
-            {
-                a.clear = true;
+                a.attention = false;
+                a.clear = false;
             }
         });
         if a.clear {
             ui.horizontal_wrapped(|ui| {
-                ui.label("Apagar todos os registros?");
+                ui.colored_label(Color32::DARK_RED,format!("Apagar todo o histórico ({} registros), inclusive os que estão fora do filtro?",a.events.len()));
+                if ui.button("Manter histórico").clicked(){a.clear=false;}
                 if ui.button("Confirmar exclusão").clicked() {
                     a.events.clear();
                     a.last_batch = None;
                     a.clear = false;
                     a.persist();
                 }
-                if ui.button("Cancelar").clicked() {
-                    a.clear = false;
-                }
+
             });
         }
         if !a.warning.is_empty() {
@@ -692,9 +716,10 @@ impl App {
         let mut shown = 0;
         card(ui, |ui| {
             for e in &a.events {
-                if ![&e.when, &e.action, &e.target, &e.result, &e.mac, &e.serial]
-                    .iter()
-                    .any(|s| s.to_lowercase().contains(&query))
+                if (a.attention && !needs_attention(&e.result))
+                    || ![&e.when, &e.action, &e.target, &e.result, &e.mac, &e.serial]
+                        .iter()
+                        .any(|s| s.to_lowercase().contains(&query))
                 {
                     continue;
                 }
@@ -725,13 +750,36 @@ impl App {
                 });
             }
             if shown == 0 {
-                caption(ui, "Nenhuma operação para exibir.");
+                caption(
+                    ui,
+                    if a.events.is_empty() {
+                        "Nenhuma operação registrada."
+                    } else {
+                        "Nenhum resultado. Limpe os filtros para ver todo o histórico."
+                    },
+                );
             }
         });
     }
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn missing_camera_fields() {
+        let mut d = device(1, 11);
+        d.info.clear();
+        let absent = missing_details(&d);
+        assert!(absent.contains(&"Versão") && absent.contains(&"Número de série"));
+        assert!(!absent.contains(&"Origem") && !absent.contains(&"MAC"));
+        d.info.insert("serial".into(), "ABC".into());
+        assert!(!missing_details(&d).contains(&"Número de série"));
+    }
+    #[test]
+    fn attention_results() {
+        assert!(needs_attention("Parcial · 2"));
+        assert!(needs_attention("Falha"));
+        assert!(!needs_attention("Imagem recebida"));
+    }
     #[test]
     fn regression551_identity() {
         let mut a = setup();

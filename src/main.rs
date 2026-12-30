@@ -1283,19 +1283,36 @@ impl App {
                     return;
                 }
                 ui.set_width((ctx.screen_rect().width() - 75.).clamp(230., 600.));
-                ui.heading("Informações do dispositivo");
-                ui.monospace(&d.ip);
+                ui.horizontal_wrapped(|ui| {
+                    ui.heading("Ficha do dispositivo");
+                    ui.colored_label(DARK_GREEN, &d.ip);
+                });
+                let missing = missing_details(&d);
+                if !missing.is_empty() {
+                    caption(
+                        ui,
+                        &format!("Dados não disponíveis · {}", missing.join(", ")),
+                    );
+                }
                 ui.separator();
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, true])
                     .max_height((ctx.screen_rect().height() - 160.).max(145.))
                     .show(ui, |ui| {
                         for (section, fields) in INFO_GROUPS {
+                            if !fields
+                                .iter()
+                                .any(|(key, _)| !d.detail(key).trim().is_empty())
+                            {
+                                continue;
+                            }
                             ui.add_space(4.);
                             ui.label(RichText::new(*section).strong().color(DARK_GREEN));
                             for &(key, label) in *fields {
                                 let value = d.detail(key);
-                                detail_row(ui, label, value);
+                                if !value.trim().is_empty() {
+                                    detail_row(ui, label, value);
+                                }
                             }
                             ui.add_space(4.);
                         }
@@ -1305,6 +1322,12 @@ impl App {
                         }
                     });
                 ui.horizontal(|ui| {
+                    if ui.button("Consultar novamente").clicked() {
+                        self.info_ready = false;
+                        self.info_status.clear();
+                        self.info_password.clear();
+                        self.vault.reset();
+                    }
                     if ui.button("Copiar ficha").clicked() {
                         let mut lines = vec![format!("IP: {}", d.ip)];
                         for (_, fields) in INFO_GROUPS {
@@ -1911,6 +1934,27 @@ const INFO_GROUPS: &[(&str, &[(&str, &str)])] = &[
     ),
 ];
 
+fn missing_details(d: &Device) -> Vec<&'static str> {
+    INFO_GROUPS
+        .iter()
+        .flat_map(|(_, fields)| fields.iter().copied())
+        .filter(|(key, _)| {
+            matches!(
+                *key,
+                "model"
+                    | "kind"
+                    | "serial"
+                    | "mac"
+                    | "port"
+                    | "mask"
+                    | "gateway"
+                    | "firmware"
+                    | "date"
+            ) && d.detail(key).trim().is_empty()
+        })
+        .map(|(_, label)| label)
+        .collect()
+}
 fn different_serial(a: &str, b: &str) -> bool {
     !a.trim().is_empty() && !b.trim().is_empty() && !a.trim().eq_ignore_ascii_case(b.trim())
 }

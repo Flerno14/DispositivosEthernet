@@ -55,6 +55,12 @@ enum Status {
     Stopped,
 }
 impl Status {
+    fn attention(self) -> bool {
+        matches!(
+            self,
+            Self::Failed | Self::Unknown | Self::Accepted | Self::Stopped
+        )
+    }
     fn label(self) -> &'static str {
         match self {
             Self::Waiting => "A revisar",
@@ -116,6 +122,7 @@ pub(super) struct Batch {
     paused_at: Option<usize>,
     saw_offline: bool,
     pause_clock: bool,
+    attention_only: bool,
 }
 fn valid_url(d: &Device, address: &str) -> bool {
     ["http://", "https://"].iter().any(|s| {
@@ -766,7 +773,7 @@ impl App {
         if ui.ctx().screen_rect().height() < 550. {
             ui.spacing_mut().item_spacing.y = 4.;
         }
-        if self.batch.stage != Stage::Select || self.devices.is_empty() {
+        if self.devices.is_empty() {
             ui.heading("Central de equipamentos");
         }
         if self.devices.is_empty() {
@@ -983,23 +990,42 @@ impl App {
         let b = &mut self.batch;
         let total = b.items.len();
         let approved = b.count(Status::Approved);
-        ui.heading(b.operation.label());
+        ui.horizontal_wrapped(|ui| {
+            ui.heading(b.operation.label());
+            ui.separator();
+            ui.colored_label(
+                DARK_GREEN,
+                match b.stage {
+                    Stage::Review => "Revisão individual",
+                    Stage::Confirm => "Confirmação do lote",
+                    Stage::Running => "Em execução",
+                    Stage::Paused => "Fila pausada",
+                    Stage::Finished => "Resultado do lote",
+                    Stage::Select => "Seleção",
+                },
+            );
+        });
         if b.stage == Stage::Review {
             let n = b.cursor;
+            let skipped = b.count(Status::Skipped);
+            let reviewed = approved + skipped;
             let item = &mut b.items[n];
             let d = &self.devices[item.index];
             ui.horizontal_wrapped(|ui| {
                 ui.strong(format!("Câmera {} de {total}", n + 1));
-                caption(ui, &format!("{n} revisadas · {approved} aprovadas"));
+                caption(
+                    ui,
+                    &format!("Revisadas {reviewed} · Aprovadas {approved} · Ignoradas {skipped}"),
+                );
             });
             let (r, _) =
                 ui.allocate_exact_size(egui::vec2(ui.available_width(), 5.), egui::Sense::hover());
             ui.painter().rect_filled(r, 2, BORDER);
-            if n > 0 {
+            if reviewed > 0 {
                 ui.painter().rect_filled(
                     egui::Rect::from_min_size(
                         r.min,
-                        egui::vec2(r.width() * n as f32 / total as f32, 5.),
+                        egui::vec2(r.width() * reviewed as f32 / total as f32, 5.),
                     ),
                     2,
                     DARK_GREEN,
@@ -1007,7 +1033,7 @@ impl App {
             }
             let mut check = false;
             let mut decision = None;
-            card(ui, |ui| {
+            form_card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.heading(&d.ip);
                     inventory::labels_ui(ui, d);
@@ -1016,20 +1042,27 @@ impl App {
                 });
                 if item.status == Status::Waiting {
                     let mut web = !item.onvif;
-                    protocol_selector(ui, &mut web);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.selectable_value(&mut web, true, "Painel web (CGI)");
+                        ui.selectable_value(&mut web, false, "ONVIF");
+                        caption(ui, if web { &d.web } else { &d.onvif });
+                    });
                     if web == item.onvif {
                         item.clear_login();
                         item.note.clear();
                         item.onvif = !web;
                     }
                 }
-                caption(ui, if item.onvif { &d.onvif } else { &d.web });
                 if item.status == Status::Checked {
+                    caption(ui, if item.onvif { &d.onvif } else { &d.web });
                     ui.label(&item.identity);
                     ui.colored_label(NEW_DEVICE, b.operation.warning());
                     ui.horizontal_wrapped(|ui| {
                         if primary(ui, "Aprovar esta câmera", true) {
                             decision = Some(true);
+                        }
+                        if ui.button("Ignorar esta câmera").clicked() {
+                            decision = Some(false);
                         }
                         if ui.button("Revisar acesso").clicked() {
                             item.status = Status::Waiting;
@@ -1039,7 +1072,7 @@ impl App {
                         }
                     });
                 } else {
-                    caption(ui,"Confirme o destino. Esta etapa consulta a identidade sem executar a alteração.");
+                    caption(ui,"Confira a identidade antes de aprovar. A execução exige confirmação do lote.");
                     self.vault.fill(
                         ui,
                         !item.onvif,
@@ -1049,41 +1082,31 @@ impl App {
                         &mut item.note,
                     );
                     ui.scope(|ui| {
-                        ui.set_max_width(ui.available_width().min(500.));
-                        ui.columns(2, |col| {
-                            caption(
-                                &mut col[0],
-                                if item.onvif {
-                                    "Usuário ONVIF"
-                                } else {
-                                    "Usuário web"
-                                },
-                            );
-                            col[0].add(
-                                egui::TextEdit::singleline(&mut item.user)
-                                    .desired_width(f32::INFINITY)
-                                    .margin(egui::Margin::symmetric(7, 6)),
-                            );
-                            caption(&mut col[1], "Senha");
-                            col[1].add(
-                                egui::TextEdit::singleline(&mut item.password)
-                                    .password(true)
-                                    .desired_width(f32::INFINITY)
-                                    .margin(egui::Margin::symmetric(7, 6)),
-                            );
-                        });
+                        ui.set_max_width(ui.available_width().min(530.));
+                        login_fields(
+                            ui,
+                            if item.onvif {
+                                "Usuário ONVIF"
+                            } else {
+                                "Usuário web"
+                            },
+                            &mut item.user,
+                            &mut item.password,
+                        );
                     });
-                    check = primary(
-                        ui,
-                        "Consultar identidade",
-                        !item.user.trim().is_empty() && !item.password.is_empty(),
-                    );
+                    ui.horizontal_wrapped(|ui| {
+                        check = primary(
+                            ui,
+                            "Consultar identidade",
+                            !item.user.trim().is_empty() && !item.password.is_empty(),
+                        );
+                        if ui.button("Ignorar esta câmera").clicked() {
+                            decision = Some(false);
+                        }
+                    });
                     if !item.note.is_empty() {
                         ui.label(&item.note);
                     }
-                }
-                if ui.button("Ignorar esta câmera").clicked() {
-                    decision = Some(false);
                 }
             });
             if let Some(yes) = decision {
@@ -1145,12 +1168,28 @@ impl App {
                     + unknown
                     + b.count(Status::Skipped)
                     + b.count(Status::Stopped);
-                ui.add(egui::ProgressBar::new(processed as f32 / total as f32).fill(GREEN));
-                ui.strong(format!(
-                    "{done} concluídas · {accepted} aceitas · {unknown} sem confirmação · {failed} falhas · {} ignoradas · {} canceladas",
-                    b.count(Status::Skipped),
-                    b.count(Status::Stopped)
-                ));
+                ui.add(
+                    egui::ProgressBar::new(processed as f32 / total as f32)
+                        .desired_height(6.)
+                        .fill(GREEN),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    for (label, count) in [
+                        ("Processadas", processed),
+                        ("Concluídas", done),
+                        ("Aceitas", accepted),
+                        ("Sem confirmação", unknown),
+                        ("Falhas", failed),
+                        ("Ignoradas", b.count(Status::Skipped)),
+                        ("Canceladas", b.count(Status::Stopped)),
+                    ] {
+                        if label == "Processadas" {
+                            ui.strong(format!("{label} {count}/{total}"));
+                        } else if count > 0 {
+                            ui.label(format!("{label} {count}"));
+                        }
+                    }
+                });
                 if let Some(check) = &b.checking {
                     let seconds = 120 + b.wait_extra;
                     ui.label(format!(
@@ -1189,23 +1228,48 @@ impl App {
                         return;
                     }
                 }
-                if finished
-                    && primary(
-                        ui,
-                        "Exportar relatório do lote · CSV",
-                        self.activity.last_batch.is_some(),
-                    )
-                {
-                    self.export_batch();
-                    return;
+                if finished {
+                    let (export, new) = ui
+                        .horizontal_wrapped(|ui| {
+                            (
+                                primary(
+                                    ui,
+                                    "Exportar relatório · CSV",
+                                    self.activity.last_batch.is_some(),
+                                ),
+                                ui.button("Preparar outro lote").clicked(),
+                            )
+                        })
+                        .inner;
+                    if export {
+                        self.export_batch();
+                        return;
+                    }
+                    if new {
+                        self.batch = Batch::default();
+                        return;
+                    }
                 }
-                if finished && ui.button("Preparar outro lote").clicked() {
-                    self.batch = Batch::default();
-                    return;
+            }
+            if finished {
+                let count = b.items.iter().filter(|i| i.status.attention()).count();
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut b.attention_only, false, format!("Todas ({total})"));
+                    ui.selectable_value(
+                        &mut b.attention_only,
+                        true,
+                        format!("Requer atenção ({count})"),
+                    );
+                });
+                if b.attention_only && count == 0 {
+                    caption(ui, "Nenhuma câmera requer atenção.");
                 }
             }
             let mut revisit = None;
             for (n, item) in b.items.iter().enumerate() {
+                if finished && b.attention_only && !item.status.attention() {
+                    continue;
+                }
                 let d = &self.devices[item.index];
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
@@ -1259,6 +1323,20 @@ impl App {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unresolved_results() {
+        for s in [
+            Status::Unknown,
+            Status::Failed,
+            Status::Accepted,
+            Status::Stopped,
+        ] {
+            assert!(s.attention());
+        }
+        for s in [Status::Done, Status::Skipped] {
+            assert!(!s.attention());
+        }
+    }
     #[test]
     fn interruption_keeps_previous_result_without_resend() {
         use std::fs;

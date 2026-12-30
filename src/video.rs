@@ -378,7 +378,7 @@ impl App {
             let width=(area.width()-66.).min(if p.stream.is_some(){1400.}else{460.}).max(260.);
             ui.set_width(width);
             ui.horizontal_wrapped(|ui|{
-                ui.heading(if p.small{"Vídeo · Mosaico"}else{"Vídeo"});ui.strong(&p.device.ip);caption(ui,&p.device.model);
+                ui.heading(if p.small{"Vídeo · Mosaico"}else{"Vídeo"});ui.strong(&p.device.ip);ui.add(egui::Label::new(RichText::new(&p.device.model).color(SLATE)).truncate()).on_hover_text(&p.device.model);
             });
             ui.separator();
             if p.stream.is_some(){
@@ -404,11 +404,16 @@ impl App {
                 ctx.request_repaint_after(Duration::from_millis(250));
             }else{
                 let compact=area.height()<540.;
+                let mut submit=false;
                 egui::ScrollArea::vertical().max_height((area.height()-158.).max(140.)).show(ui,|ui|{
                     if compact {ui.spacing_mut().item_spacing.y=4.;}
                     ui.horizontal_wrapped(|ui|{
                         if ui.selectable_value(&mut p.rtsp,false,"Painel web · CGI").changed(){p.notice.clear();}
                         if ui.selectable_value(&mut p.rtsp,true,"RTSP · H.264 / H.265").changed(){p.profile=p.profile.min(1);p.notice.clear();}
+                        ui.menu_button("Preferências",|ui|{
+                            ui.set_max_width(260.);
+                            if path.is_some(){p.settings_ui(ui,path.as_deref());}else{caption(ui,"Pasta local indisponível.");}
+                        });
                     });
                     if p.rtsp{
                         ui.horizontal_wrapped(|ui|{
@@ -419,7 +424,7 @@ impl App {
                             ui.add(egui::TextEdit::singleline(&mut p.path).desired_width(f32::INFINITY).char_limit(512).hint_text("/stream1"));
                             caption(ui,"Somente o caminho, sem IP ou senha.");
                         }
-                    }else{caption(ui,&p.device.ip);}
+                    }
                     if !p.rtsp || !p.custom{
                     ui.horizontal_wrapped(|ui|{
                         ui.label("Canal");ui.add(egui::DragValue::new(&mut p.channel).range(1..=256));
@@ -431,9 +436,9 @@ impl App {
                     if p.rtsp{
                         rtsp::preparation_ui(ui);
                         if let Err(reason)=rtsp::path(p){ui.colored_label(NEW_DEVICE,reason);}
-                        caption(ui,"TCP · Codec automático · Sem áudio. O vídeo RTSP não é criptografado. Use uma rede confiável.");
+                        caption(ui,"RTSP sem criptografia e sem áudio. Use uma rede confiável.");
                     }else{caption(ui,"Use o perfil configurado como MJPEG ou escolha Fotos para atualizações periódicas.");}
-                    p.settings_ui(ui,path.as_deref());
+
                     self.vault.fill(ui,true,Some(&p.device),&mut p.user,&mut p.password,&mut p.notice);
                     ui.columns(2,|cols|{
                         caption(&mut cols[0],if p.rtsp{"Usuário de vídeo"}else{"Usuário do painel web"});
@@ -442,12 +447,18 @@ impl App {
                         caption(&mut cols[1],"Senha");
                         let password=cols[1].add(egui::TextEdit::singleline(&mut p.password).password(true).desired_width(f32::INFINITY));
                         if password.gained_focus(){password.scroll_to_me(None);}
+                        if cols[1].input(|i|i.key_pressed(egui::Key::Enter)){
+                            if user.lost_focus(){password.request_focus();}
+                            else if password.lost_focus(){submit=true;}
+                        }
                     });
 
                 });
                 if !p.notice.is_empty(){ui.add(egui::Label::new(&p.notice).truncate()).on_hover_text(&p.notice);}
-                ui.horizontal_wrapped(|ui|{
-                    if primary(ui,"Iniciar visualização",link.usable()&&!p.user.trim().is_empty()&&!p.password.is_empty() && (!p.rtsp || (rtsp::path(p).is_ok() && rtsp::ready()))){
+                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(),36.),egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                    ui.spacing_mut().button_padding=egui::vec2(13.,8.);
+                    let valid=link.usable()&&!p.user.trim().is_empty()&&!p.password.is_empty() && (!p.rtsp || (rtsp::path(p).is_ok() && rtsp::ready()));
+                    if primary(ui,"Iniciar visualização",valid) || (submit && valid){
                         p.stats.begin();let stream=if p.rtsp{rtsp::start(p,&link,ctx.clone())}else{
                         let req=json!({"op":"video","adapter":link.id,"local":link.ip,"url":p.device.web,"mode":"web","previous":p.device.ip,"user":p.user.trim(),"password":p.password,"channel":p.channel,"stream":p.profile});
                         Stream::start(req,ctx.clone(),p.small)};

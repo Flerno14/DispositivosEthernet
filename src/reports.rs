@@ -439,7 +439,7 @@ impl App {
     pub(super) fn reports_ui(&mut self, ui: &mut egui::Ui) {
         let mut export = None;
         egui::CollapsingHeader::new("Relatórios de lotes")
-            .default_open(true)
+            .default_open(false)
             .show(ui, |ui| {
                 export = self.activity.archive.ui(ui);
             });
