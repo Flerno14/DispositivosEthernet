@@ -839,7 +839,8 @@ impl App {
                 3=>"A câmera passará ao modo manual e usará o horário UTC do PC.",
                 6 if self.maintenance.web()=>"Identidade confirmada pelo painel. A exportação e a permissão serão verificadas ao criar a cópia protegida.",
                 6=>"A câmera informou um endereço de exportação. A permissão de download será verificada ao criar a cópia. O arquivo .debackup será protegido pela conta atual do Windows.",
-                4=>"Interrompe o vídeo. Um único pedido, até 10 min de acompanhamento e 3 min de estabilidade após o retorno.",
+                4 if self.maintenance.web()=>"Interrompe o vídeo. Após 3 min de estabilidade, a conta da câmera será usada para testar o vídeo e a gravação no cartão. Nenhuma imagem será salva no PC.",
+4=>"Interrompe o vídeo. A conta ONVIF não será usada no painel. Confira vídeo e gravação manualmente.",
                 _=>"Confira o modelo e a revisão de hardware. Mantenha a alimentação até o fim da atualização.",
             });
             if action == 6 {

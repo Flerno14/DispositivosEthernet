@@ -105,6 +105,8 @@ impl Item {
     }
 }
 struct ReturnCheck {
+    media_pending: bool,
+    media: String,
     index: usize,
     since: Instant,
     next: Instant,
@@ -262,6 +264,8 @@ impl Batch {
         self.items[index].trace("Verificação do retorno iniciada");
         self.items[index].status = Status::Checking;
         self.checking = Some(ReturnCheck {
+            media_pending: false,
+            media: String::new(),
             index,
             since: now,
             next: now,
@@ -373,7 +377,7 @@ impl App {
             .tx
             .send(req)
             .map_err(|_| "Componente de rede indisponível.")?;
-        if !review {
+        if !review && (b.operation != Operation::Reboot || b.skip_wait || b.items[n].onvif) {
             b.items[n].clear_login();
         }
         b.active = Some(n);
@@ -515,7 +519,8 @@ impl App {
         item.when = activity::now();
         item.trace(note);
         item.reason = note;
-        item.note = format!("{note} · {}", check.recovery.summary());
+        item.clear_login();
+        item.note = format!("{note} · {} · {}", check.media, check.recovery.summary());
         item.evidence = item.note.clone();
         let ip = &self.devices[item.index].ip;
         self.activity.record_classified(
@@ -530,7 +535,7 @@ impl App {
             &item.serial,
             !ok || check.recovery.repeated(),
         );
-        self.status = format!("{ip} · {note}");
+        self.status = format!("{ip} · {}", item.note);
         self.error = !ok;
         if !ok && !b.stop {
             b.stage = Stage::Paused;
@@ -547,6 +552,19 @@ impl App {
     fn return_reply(&mut self, reply: Reply) {
         let check = self.batch.checking.as_mut().unwrap();
         let ip = &self.devices[self.batch.items[check.index].index].ip;
+        if check.media_pending {
+            let (ok, text) = restart::report_media(reply, ip);
+            check.media = text;
+            self.end_monitor(
+                ok,
+                if ok {
+                    restart::MEDIA_OK
+                } else {
+                    restart::MEDIA_PENDING
+                },
+            );
+            return;
+        }
         if check.since.elapsed().as_secs() >= restart::LIMIT {
             self.end_monitor(false, "Retorno não confirmado em 10 min.");
             return;
@@ -567,10 +585,38 @@ impl App {
         }
         match result {
             Err(e) => self.end_monitor(false, e),
-            Ok(true) => self.end_monitor(
-                true,
-                "Identidade e serviços confirmados após 3 min de estabilidade.",
-            ),
+            Ok(true) => {
+                let n = check.index;
+                let item = &mut self.batch.items[n];
+                if self.batch.stop {
+                    self.end_monitor(false, "Espera encerrada.");
+                    return;
+                }
+                if item.onvif || item.password.is_empty() {
+                    self.end_monitor(
+                        false,
+                        "Serviços confirmados. Vídeo e cartão exigem conta do painel.",
+                    );
+                    return;
+                }
+                let d = &self.devices[item.index];
+                let mut q = check.recovery.request(d, &item.serial, item.restart_port);
+                q["adapter"] = json!(self.batch.link.id);
+                q["local"] = json!(self.batch.link.ip);
+                let req = restart::media_request(
+                    q,
+                    std::mem::take(&mut item.user),
+                    std::mem::take(&mut item.password),
+                );
+                if self.bridge.tx.send(req).is_err() {
+                    self.end_monitor(false, restart::MEDIA_PENDING);
+                    return;
+                }
+                check.media_pending = true;
+                self.batch.active = Some(n);
+                self.busy = "media_check".into();
+                self.status = format!("{ip} · {}", restart::CHECKING);
+            }
             Ok(false) => {
                 check.next = Instant::now() + Duration::from_secs(4);
                 self.status = format!(
@@ -584,6 +630,9 @@ impl App {
     fn resume_remaining(&mut self, stop: bool) {
         if self.batch.stage != Stage::Paused {
             return;
+        }
+        if let Some(n) = self.batch.paused_at {
+            self.batch.items[n].clear_login();
         }
         self.batch.stage = Stage::Running;
         self.batch.stop = stop;
@@ -1258,7 +1307,7 @@ item.restart_port=data["port"].as_u64().and_then(|p|u16::try_from(p).ok()).unwra
                     );
                     b.skip_wait = !wait;
                     if wait {
-                        caption(ui,"Até 10 min por câmera. A fila aguarda 3 min de estabilidade, MAC, série, painel, porta SDK e RTSP.");
+                        caption(ui,"Até 10 min por câmera e depois teste de vídeo e cartão com a conta da câmera. A fila pausa sem confirmação. ONVIF requer conferência manual.");
                     } else {
                         ui.colored_label(NEW_DEVICE,"A fila avançará assim que o pedido for aceito. Várias câmeras podem ficar indisponíveis juntas.");
                     }
@@ -1312,12 +1361,16 @@ item.restart_port=data["port"].as_u64().and_then(|p|u16::try_from(p).ok()).unwra
                     }
                 });
                 if let Some(check) = &b.checking {
-                    let seconds = restart::LIMIT;
-                    ui.label(format!(
-                        "Verificando {} · {} s restantes",
-                        self.devices[b.items[check.index].index].ip,
-                        seconds.saturating_sub(check.since.elapsed().as_secs())
-                    ));
+                    if check.media_pending {
+                        ui.label(restart::CHECKING);
+                    } else {
+                        let seconds = restart::LIMIT;
+                        ui.label(format!(
+                            "Verificando {} · {} s restantes",
+                            self.devices[b.items[check.index].index].ip,
+                            seconds.saturating_sub(check.since.elapsed().as_secs())
+                        ));
+                    }
                     if ui
                         .button("Interromper espera e cancelar restantes")
                         .clicked()
@@ -1328,7 +1381,24 @@ item.restart_port=data["port"].as_u64().and_then(|p|u16::try_from(p).ok()).unwra
                 if b.stage == Stage::Paused {
                     ui.colored_label(NEW_DEVICE,"Fila pausada. Confira a câmera antes de seguir. Nenhuma alteração será repetida.");
                     if let Some(index) = b.paused_at {
-                        if ui.button("Verificar retorno novamente").clicked() {
+                        let item = &mut b.items[index];
+                        if !item.onvif {
+                            caption(ui,"Para conferir vídeo e cartão novamente, informe a conta da câmera. Nenhum reinício será enviado.");
+                            login_fields(
+                                ui,
+                                "Usuário do painel",
+                                &mut item.user,
+                                &mut item.password,
+                            );
+                        }
+                        if !item.onvif
+                            && ui
+                                .add_enabled(
+                                    !item.password.is_empty() && !item.user.trim().is_empty(),
+                                    egui::Button::new("Verificar retorno novamente"),
+                                )
+                                .clicked()
+                        {
                             b.monitor(index);
                             return;
                         }
@@ -1696,11 +1766,37 @@ mod tests {
             assert!(rx.try_recv().is_err());
         }
         probe(&mut a, &rx, true);
+        confirm_media(&mut a, &rx);
         let second = rx.try_recv().unwrap();
         assert_eq!(second["op"], "reboot");
         assert_eq!(second["sdkRestart"], true);
         assert_eq!(second["serial"], "b");
         assert_eq!(a.batch.count(Status::Done), 1);
+    }
+    fn confirm_media(a: &mut App, rx: &Receiver<Value>) {
+        let q = rx.try_recv().unwrap();
+        assert_eq!(q["op"], "media_check");
+        assert_eq!(q["serial"], "a");
+        assert!(a.batch.items[0].password.is_empty());
+        assert!(rx.try_recv().is_err());
+        a.receive(Reply{op:"media_check".into(),result:Ok(json!({"ip":q["previous"],"card":"growing","until":"2026-12-22 10:10:10","live":20,"playback":30}))}).unwrap();
+    }
+    #[test]
+    fn incomplete_card_pauses_without_resending() {
+        let (mut a, rx) = running_reboot();
+        for up in [false, true, true] {
+            probe(&mut a, &rx, up);
+        }
+        let q = rx.try_recv().unwrap();
+        assert_eq!(q["op"], "media_check");
+        a.receive(Reply {
+            op: "media_check".into(),
+            result: Ok(json!({"ip":q["previous"],"card":"pending","live":50})),
+        })
+        .unwrap();
+        assert!(a.batch.stage == Stage::Paused && a.batch.items[0].status == Status::Unknown);
+        assert!(rx.try_recv().is_err() && a.batch.items[0].password.is_empty());
+        assert!(a.batch.items[0].evidence.contains("Ao vivo"));
     }
     fn running_reboot() -> (App, Receiver<Value>) {
         let (mut a, rx) = setup(Operation::Reboot);
@@ -1744,9 +1840,12 @@ mod tests {
         a.poll_return();
         assert!(a.batch.stage == Stage::Paused && rx.try_recv().is_err());
         render(&mut a);
+        a.batch.items[0].user = "synthetic".into();
+        a.batch.items[0].password = "sample".into();
         a.batch.monitor(0);
         probe(&mut a, &rx, true);
         probe(&mut a, &rx, true);
+        confirm_media(&mut a, &rx);
         assert_eq!(rx.try_recv().unwrap()["serial"], "b");
         a.devices[0].model = "=test".into();
         a.receive(Reply {

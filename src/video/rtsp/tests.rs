@@ -255,3 +255,31 @@ fn loopback_h264() {
 fn loopback_h265() {
     playback(true);
 }
+
+#[test]
+fn recovery_rejects_unsafe_time_and_repeated_pts() {
+    assert!(timestamp(&json!("2026_12_22_13_21_00")).is_some());
+    assert!(timestamp(&json!("2026_12_22_13_21_0'")).is_none());
+    assert_eq!(
+        frame_count("#tb 0: 1/25\n0,0,0,100\n0,0,0,200\n0,1,1,100"),
+        2
+    );
+}
+#[test]
+#[ignore = "Dois fluxos sintéticos locais para conferir mídia após reinício"]
+fn recovery_decodes_live_and_recorded() {
+    let data = sample(true);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let p = camera();
+    let q = json!({"user":p.user,"password":p.password,"previous":"127.0.0.1","local":"127.0.0.1","rtspPort":port});
+    let mut record = json!({"ip":"127.0.0.1","card":"growing","from":"2026_12_22_13_21_00","to":"2026_12_22_13_21_14"});
+    let server = thread::spawn(move || {
+        let _ = serve(listener.try_clone().unwrap(), true, data.clone());
+        let _ = serve(listener, true, data);
+    });
+    verify_media(&q, &mut record).unwrap();
+    assert!(record["live"].as_u64().unwrap_or(0) >= 3, "{record}");
+    assert!(record["playback"].as_u64().unwrap_or(0) >= 3, "{record}");
+    server.join().unwrap();
+}

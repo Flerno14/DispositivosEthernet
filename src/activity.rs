@@ -528,7 +528,7 @@ impl App {
     }
 
     pub(super) fn receive(&mut self, reply: Reply) -> Result<(), String> {
-        if self.restart.is_some() && reply.op == "return_status" {
+        if self.restart.is_some() && matches!(reply.op.as_str(), "return_status" | "media_check") {
             self.restart_reply(reply);
             return Ok(());
         }

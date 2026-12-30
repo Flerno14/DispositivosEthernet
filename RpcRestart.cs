@@ -145,4 +145,113 @@ internal sealed class RpcRestart {
             if(r.phase=="before_send")try{rpc.Call("global.logout");}catch(Exception){}
         }
     }
+    // The camera clock is authoritative. Never substitute the PC clock or an older file.
+    const string ClockFormat="yyyy-MM-dd HH:mm:ss";
+    static readonly System.Globalization.CultureInfo Inv=System.Globalization.CultureInfo.InvariantCulture;
+    static DateTime ParseTime(string value){
+        DateTime t;
+        return DateTime.TryParseExact(value,ClockFormat,Inv,System.Globalization.DateTimeStyles.None,out t)?t:DateTime.MinValue;
+    }
+    static string Stamp(DateTime value){return value.ToString(ClockFormat,Inv);}
+    Map MediaQuery(string method,object args,object handle){
+        var response=Call(method,args,handle);
+        if(!Equals(Get(response,"result"),true)||Get(response,"error")!=null)throw new InvalidDataException();
+        return Get(response,"params") as Map;
+    }
+    object MediaHandle(string method){
+        var reply=Call(method);
+        object handle=Get(reply,"result");
+        if(!Token(handle)||Get(reply,"error")!=null)throw new InvalidDataException();
+        return handle;
+    }
+    void ReleaseMedia(string method,object handle){
+        try{Call(method,null,handle);}catch{}
+    }
+    string Card(){
+        object st=MediaHandle("storage.factory.instance");
+        try{
+            var list=Get(MediaQuery("storage.getDeviceAllInfo",null,st),"info") as object[];
+            if(list==null)throw new InvalidDataException();
+            foreach(var item in list){
+                var dev=item as Map;string name=Text(dev,"Name");
+                if(!System.Text.RegularExpressions.Regex.IsMatch(name,@"^/dev/mmc[0-9]+$"))continue;
+                var parts=Get(dev,"Detail") as object[];
+                if(Text(dev,"State")!="Success"||parts==null)return "error";
+                foreach(var part in parts){
+                    var p=part as Map;
+                    if(Text(p,"Type")=="ReadWrite" && Equals(Get(p,"IsError"),false) &&
+                       !Equals(Get(p,"IsFsChecking"),true))return name.Substring(5);
+                }
+                return "error";
+            }
+            return "";
+        }finally{ReleaseMedia("storage.destroy",st);}
+    }
+    internal sealed class Segment {
+        internal string path;
+        internal DateTime start,end;
+        internal long bytes;
+    }
+    internal static Segment Latest(object[] files,string card,DateTime now){
+        Segment latest=null;
+        foreach(var item in files){
+            var f=item as Map;
+            var path=Text(f,"FilePath");
+            if(!path.StartsWith("/mnt/dvr/"+card+"p",StringComparison.Ordinal) ||
+               Text(f,"VideoStream")!="Main" || !Equals(Get(f,"Channel"),0))continue;
+            long bytes;
+            var start=ParseTime(Text(f,"StartTime"));var end=ParseTime(Text(f,"EndTime"));
+            if(!Int64.TryParse(Convert.ToString(Get(f,"Length"),Inv),out bytes)||bytes<=0||
+               start==DateTime.MinValue||end<=start||end>now||end<now.AddSeconds(-100))continue;
+            if(latest==null||end>latest.end)latest=new Segment{start=start,end=end,bytes=bytes,path=path};
+        }
+        return latest;
+    }
+    Segment Index(string card,DateTime now){
+        object obj=MediaHandle("mediaFileFind.factory.create");
+        try{
+            var condition=new {Channel=0,StartTime=Stamp(now.AddMinutes(-2)),EndTime=Stamp(now),Types=new[]{"dav"}};
+            MediaQuery("mediaFileFind.findFile",new {condition},obj);
+            var data=MediaQuery("mediaFileFind.findNextFile",new {count=100},obj);
+            return Latest(Get(data,"infos") as object[]??new object[0],card,now);
+        }finally{ReleaseMedia("mediaFileFind.close",obj);ReleaseMedia("mediaFileFind.destroy",obj);}
+    }
+    internal static bool Advanced(Segment a,Segment b,DateTime first){
+        if(b==null || b.end<=first.AddSeconds(-2))return false;
+        if(a==null)return b.start>=first.AddSeconds(-2) && b.end>b.start;
+        if(b.end<=a.end)return false;
+        return b.start==a.start ? b.bytes>a.bytes : b.start>=a.end && b.start>first.AddSeconds(-100);
+    }
+    internal static object MediaCheck(Request r,IPAddress local,Uri endpoint){
+        if(r.op!="media_check"||r.mode!="web"||r.previous!=endpoint.Host||String.IsNullOrWhiteSpace(r.serial))
+            throw new Exception("Identidade ausente para conferir gravações.");
+        var rpc=new RpcRestart(endpoint,local);
+        rpc.Login(r);
+        try{
+            string sn=Text(rpc.Info("magicBox.getSystemInfo"),"serialNumber");
+            if(sn=="")sn=Text(rpc.Info("magicBox.getSerialNo"),"sn");
+            if(!String.Equals(sn,r.serial,StringComparison.OrdinalIgnoreCase))
+                throw new Exception("A série mudou antes da verificação de mídia.");
+            string card;
+            try{card=rpc.Card();}catch{return new {ip=r.previous,card="unsupported"};}
+            if(card==""||card=="error")return new {ip=r.previous,card=card==""?"absent":"error"};
+            try{
+                var first=ParseTime(Text(rpc.Info("global.getCurrentTime"),"time"));
+                if(first==DateTime.MinValue)throw new InvalidDataException();
+                var a=rpc.Index(card,first);
+                System.Threading.Thread.Sleep(28000);
+                var now=ParseTime(Text(rpc.Info("global.getCurrentTime"),"time"));
+                if((now-first).TotalSeconds<20||(now-first).TotalSeconds>60)throw new InvalidDataException();
+                var b=rpc.Index(card,now);
+                bool advanced=Advanced(a,b,first);
+                if(!advanced)return new {ip=r.previous,card="pending"};
+                // Request only footage from the stable period and inside the indexed segment.
+                var start=b.end.AddSeconds(-14);
+                if(start<b.start)start=b.start;
+                if((b.end-start).TotalSeconds<5)return new {ip=r.previous,card="short",until=Stamp(b.end)};
+                return new {ip=r.previous,card="growing",until=Stamp(b.end),bytes=b.bytes,
+                    from=start.ToString("yyyy_MM_dd_HH_mm_ss",Inv),to=b.end.ToString("yyyy_MM_dd_HH_mm_ss",Inv)};
+            }catch{return new {ip=r.previous,card="unavailable"};}
+        }finally{rpc.ReleaseMedia("global.logout",null);}
+    }
 }

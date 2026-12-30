@@ -364,6 +364,13 @@ impl Bridge {
                 } else {
                     dispatch(&mut native, &request, false, scan)
                 };
+                if request["op"] == "media_check" {
+                    if let Ok(data) = &mut result {
+                        if super::video::rtsp::verify_media(&request, data).is_none() {
+                            data["decoderUnavailable"] = true.into();
+                        }
+                    }
+                }
                 // A scan is read-only. Never retry writes or use an unverified SDK.
                 if request["op"] == "scan" && result.is_err() && sdk.is_none() && !control.stopped()
                 {

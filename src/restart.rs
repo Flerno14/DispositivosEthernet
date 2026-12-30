@@ -144,7 +144,65 @@ impl Recovery {
         )
     }
 }
+pub(super) const CHECKING: &str = "Verificando vídeo ao vivo e gravação recente no cartão…";
+pub(super) const MEDIA_OK: &str = "Vídeo e gravação confirmados";
+pub(super) const MEDIA_PENDING: &str = "Serviços acessíveis, mídia sem confirmação completa";
+pub(super) fn media_request(mut probe: Value, user: String, password: String) -> Value {
+    probe["op"] = json!("media_check");
+    probe["user"] = json!(user.trim());
+    probe["password"] = json!(password);
+    probe
+}
+pub(super) fn report_media(reply: Reply, ip: &str) -> (bool, String) {
+    let Some(data) = reply
+        .result
+        .ok()
+        .filter(|v| reply.op == "media_check" && v["ip"] == ip)
+    else {
+        return (
+            false,
+            "Consulta interrompida. Confira a conta do painel e a identidade.".into(),
+        );
+    };
+    let live = data["live"].as_u64().unwrap_or_default();
+    let stored = data["playback"].as_u64().unwrap_or_default();
+    let video = if live >= 3 {
+        format!("Ao vivo · {live} quadros")
+    } else {
+        "Ao vivo sem confirmação".into()
+    };
+    let growing = data["card"] == "growing";
+    let until = data["until"]
+        .as_str()
+        .filter(|s| s.len() == 19 && s.bytes().all(|b| b.is_ascii_digit() || b" :-".contains(&b)))
+        .unwrap_or("");
+    let card = match data["card"].as_str() {
+        Some("growing" | "short") => format!("Gravação avançou até {until}"),
+        Some("error") => "Cartão sem escrita disponível ou em verificação".into(),
+        Some("absent") => "Cartão não identificado".into(),
+        Some("pending") => {
+            "Sem avanço confirmado no intervalo. Confira a agenda ou gravação por evento".into()
+        }
+        Some("unsupported") => "Consulta de cartão indisponível".into(),
+        _ => "Índice de gravações indisponível".into(),
+    };
+    let playback = if growing && stored >= 3 {
+        format!("Reprodução · {stored} quadros")
+    } else if growing {
+        "Reprodução sem confirmação".into()
+    } else {
+        "Reprodução não testada".into()
+    };
+    let ok = live >= 3
+        && stored >= 3
+        && growing
+        && !until.is_empty()
+        && data["decoderUnavailable"] != true;
+    (ok, format!("{video} · {card} · {playback}"))
+}
 pub(super) struct Watch {
+    login: Option<(String, String)>,
+    media_pending: bool,
     probe: Value,
     serial: String,
     mac: String,
@@ -166,6 +224,13 @@ impl App {
         probe["adapter"] = json!(link.id);
         probe["local"] = json!(link.ip);
         self.restart = Some(Watch {
+            login: self.maintenance.web().then(|| {
+                (
+                    std::mem::take(&mut self.maintenance.user),
+                    std::mem::take(&mut self.maintenance.password),
+                )
+            }),
+            media_pending: false,
             probe,
             serial,
             mac: d.mac.clone(),
@@ -234,6 +299,14 @@ impl App {
         let Some(w) = self.restart.as_mut() else {
             return;
         };
+        if w.media_pending {
+            let (ok, msg) = report_media(reply, w.probe["previous"].as_str().unwrap_or_default());
+            self.finish_watch(
+                ok,
+                &format!("{} · {msg}", if ok { MEDIA_OK } else { MEDIA_PENDING }),
+            );
+            return;
+        }
         w.waiting = false;
         if w.started.elapsed().as_secs() >= LIMIT {
             self.poll_restart();
@@ -244,7 +317,23 @@ impl App {
             return;
         };
         match w.recovery.observe(&v, Instant::now()) {
-            Ok(true) => self.finish_watch(true, "Retorno confirmado. Confira a gravação."),
+            Ok(true) => {
+                let Some((user, password)) = w.login.take() else {
+                    self.finish_watch(false,"Serviços confirmados. A conta ONVIF não foi usada no painel. Verifique vídeo e cartão.");
+                    return;
+                };
+                w.waiting = true;
+                w.media_pending = true;
+                self.status = CHECKING.into();
+                if self
+                    .bridge
+                    .tx
+                    .send(media_request(w.probe.clone(), user, password))
+                    .is_err()
+                {
+                    self.finish_watch(false, MEDIA_PENDING);
+                }
+            }
             Ok(false) => w.next = Instant::now() + Duration::from_secs(4),
             Err(e) => self.finish_watch(false, e),
         }
@@ -298,4 +387,26 @@ fn recovery_needs_drop_services_identity_and_full_window() {
     }
     sample["mismatch"] = json!(true);
     assert!(r.observe(&sample, start).is_err());
+}
+
+#[test]
+fn complete_media_needs_both_decoders_and_new_recording() {
+    for (live, playback, card, expected) in [
+        (30, 30, "growing", true),
+        (0, 30, "growing", false),
+        (20, 0, "growing", false),
+        (40, 20, "pending", false),
+        (20, 0, "absent", false),
+    ] {
+        let result = report_media(
+            Reply {
+                op: "media_check".into(),
+                result: Ok(
+                    json!({"ip":"192.0.2.8","live":live,"playback":playback,"card":card,"until":"2026-12-22 12:55:01"}),
+                ),
+            },
+            "192.0.2.8",
+        );
+        assert_eq!(result.0, expected);
+    }
 }

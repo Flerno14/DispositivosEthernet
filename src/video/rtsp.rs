@@ -380,3 +380,148 @@ pub(super) fn start(p: &Preview, link: &Link, ctx: egui::Context) -> Result<Stre
         .map_err(|_| "O Windows não iniciou o decodificador RTSP.")?;
     Stream::attach(child, input.as_bytes(), true, p.small, ctx)
 }
+
+// Decode a bounded sample. Only frame timestamps and hashes reach the pipe.
+fn frame_count(data: &str) -> usize {
+    let mut prev = None;
+    let mut n = 0;
+    for line in data.lines().filter(|s| s.starts_with("0,")) {
+        let Some(pts) = line
+            .split(',')
+            .nth(2)
+            .and_then(|s| s.trim().parse::<i64>().ok())
+        else {
+            continue;
+        };
+        if prev.is_none_or(|old| pts > old) {
+            n += 1;
+            prev = Some(pts);
+        }
+    }
+    n
+}
+fn sample_frames(exe: &std::path::Path, input: &str) -> Option<usize> {
+    let mut child = Command::new(exe)
+        .creation_flags(0x08000000)
+        .env_remove("FFREPORT")
+        .env_remove("HTTP_PROXY")
+        .env_remove("HTTPS_PROXY")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .args([
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-threads",
+            "2",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-protocol_whitelist",
+            "pipe,rtsp,tcp,rtp",
+            "-analyzeduration",
+            "1500000",
+            "-probesize",
+            "3000000",
+            "-i",
+            "pipe:0",
+            "-map",
+            "0:v:0",
+            "-an",
+            "-sn",
+            "-dn",
+            "-t",
+            "7",
+            "-frames:v",
+            "360",
+            "-vf",
+            "scale=160:-2",
+            "-fps_mode",
+            "passthrough",
+            "-f",
+            "framehash",
+            "pipe:1",
+        ])
+        .spawn()
+        .ok()?;
+    let mut out = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut data = String::new();
+        out.by_ref().take(65536).read_to_string(&mut data).ok()?;
+        Some(frame_count(&data))
+    });
+    let sent = child
+        .stdin
+        .take()
+        .is_some_and(|mut pipe| pipe.write_all(input.as_bytes()).is_ok());
+    let began = Instant::now();
+    let success = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if sent && began.elapsed() < Duration::from_secs(21) => {
+                std::thread::sleep(Duration::from_millis(100))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    let count = reader.join().ok()??;
+    (success && count >= 3).then_some(count)
+}
+fn timestamp(v: &Value) -> Option<&str> {
+    let s = v.as_str()?;
+    (s.len() == 19
+        && s.bytes().enumerate().all(|(i, c)| {
+            if [4, 7, 10, 13, 16].contains(&i) {
+                c == b'_'
+            } else {
+                c.is_ascii_digit()
+            }
+        }))
+    .then_some(s)
+}
+pub(crate) fn verify_media(q: &Value, record: &mut Value) -> Option<()> {
+    if record["ip"] != q["previous"] {
+        return None;
+    }
+    let ip = q["previous"].as_str()?.parse::<Ipv4Addr>().ok()?;
+    let port = u16::try_from(q["rtspPort"].as_u64()?).ok()?;
+    let route = UdpSocket::bind("0.0.0.0:0").ok()?;
+    route.connect((ip, port)).ok()?;
+    if route.local_addr().ok()?.ip().to_string() != q["local"].as_str()? {
+        return None;
+    }
+    let exe = prepare().ok()?;
+    let _file = validated(&exe).ok()?;
+    let mut p = Preview::new(Device {
+        ip: ip.to_string(),
+        info: Default::default(),
+        mac: String::new(),
+        model: String::new(),
+        web: String::new(),
+        source: String::new(),
+        onvif: String::new(),
+        outside: false,
+    });
+    p.port = port;
+    p.profile = 0;
+    p.user = q["user"].as_str()?.into();
+    p.password = q["password"].as_str()?.into();
+    record["live"] = json!(sample_frames(&exe, &script(&p, ip).ok()?));
+    if record["card"] == "growing" {
+        let from = timestamp(&record["from"])?;
+        let to = timestamp(&record["to"])?;
+        if from >= to {
+            return None;
+        }
+        p.custom = true;
+        p.path = format!("/cam/playback?channel=1&starttime={from}&endtime={to}");
+        record["playback"] = json!(sample_frames(&exe, &script(&p, ip).ok()?));
+    }
+    Some(())
+}

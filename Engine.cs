@@ -92,6 +92,7 @@ public static class Engine {
             WebCamera.Video(link.IP,endpoint,new NetworkCredential(r.user,r.password),r.channel,r.stream);
             return new {};
         }
+        if(r.op=="media_check")return RpcRestart.MediaCheck(r,link.IP,endpoint);
         if(r.sdkRestart)return CameraInit.Restart(r,endpoint);
         if(r.rpcRestart)return RpcRestart.Execute(r,link.IP,endpoint);
         if(r.op=="backup_review" || r.op=="camera_backup") return CameraBackup.Export(r,link.IP,endpoint);
