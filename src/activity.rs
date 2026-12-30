@@ -634,7 +634,7 @@ impl App {
         let key = favorites::normalized_mac(&mac).unwrap_or_default();
         let mut serial = self.inventory.known_serial(&key).to_owned();
         let method = self.maintenance.restart_method();
-        let unconfirmed = op == "reboot" && reply.result.as_ref().is_err_and(|e| !e.before_send);
+        let unconfirmed = matches!(op.as_str(), "reboot" | "initialize") && reply.result.as_ref().is_err_and(|e| !e.before_send);
         let result = self.accept_reply(reply);
         if serial.is_empty() {
             serial = self.inventory.known_serial(&key).to_owned();

@@ -20,7 +20,7 @@ internal static class CameraInit {
     [DllImport(Sdk)] static extern bool CLIENT_SearchDevicesByIPs(byte[] query, Found found, IntPtr context, string local, int timeout);
     [DllImport(Sdk)] static extern bool CLIENT_InitDevAccount(byte[] input, byte[] output, int timeout, string local);
 
-    public sealed class Input { public string local, ip, mac, password, email; }
+    public sealed class Input { public string local, ip, mac, password, email, serial; public bool outside; public Action sending; }
     static void Put(byte[] buffer, int offset, int capacity, string text) {
         byte[] bytes = Encoding.UTF8.GetBytes(text ?? "");
         if (bytes.Length >= capacity || (text ?? "").IndexOf('\0') >= 0)
@@ -79,10 +79,10 @@ internal static class CameraInit {
         if(String.IsNullOrEmpty(EmbeddedRoot))return new string[0];
         return new[]{EmbeddedRoot};
     }
-    // Win64 includes a trailing callback pointer and the extended account fields.
+    // Both account layouts use 480 bytes. Query includes a trailing callback on Win64.
     // tests/NetSDK64.cpp checks this against the matching vendor header.
     static int QuerySize {get{return Win64?16400:16392;}}
-    static int AccountSize {get{return Win64?480:400;}}
+    static int AccountSize {get{return 480;}}
     static bool CheckSdk(){
         try {
             LoadSdk();
@@ -234,57 +234,106 @@ internal static class CameraInit {
             }finally{CLIENT_Logout(session);}
         }finally{CLIENT_Cleanup();}
     }
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate void FoundEx(IntPtr handle, IntPtr device, IntPtr context);
+    [DllImport(Sdk)] static extern IntPtr CLIENT_StartSearchDevicesEx(byte[] input,byte[] output);
+    [DllImport(Sdk)] static extern bool CLIENT_StopSearchDevices(IntPtr handle);
+
+    // DEVICE_NET_INFO_EX2 starts with DEVICE_NET_INFO_EX. Preserve the SDK's MAC spelling.
+    static void Broadcast(string local,Found collect){
+        FoundEx callback=delegate(IntPtr handle,IntPtr p,IntPtr user){collect(p,user);};
+        byte[] input=Sized(Win64?112:88);
+        Put(input,4,64,local);
+        int offset=Win64?72:68;
+        var ptr=Marshal.GetFunctionPointerForDelegate(callback);
+        if(Win64)BitConverter.GetBytes(ptr.ToInt64()).CopyTo(input,offset);
+        else BitConverter.GetBytes(ptr.ToInt32()).CopyTo(input,offset);
+        var search=CLIENT_StartSearchDevicesEx(input,Sized(4));
+        if(search==IntPtr.Zero)throw new Exception("Não foi possível iniciar a descoberta local do SDK.");
+        try{System.Threading.Thread.Sleep(3200);}
+        finally{CLIENT_StopSearchDevices(search);GC.KeepAlive(callback);}
+    }
+    internal sealed class Evidence {
+        public string mac,serial,ip;
+        public int state, reset;
+    }
+    internal static bool ValidAddress(string ip){
+        IPAddress v;
+        return IPAddress.TryParse(ip,out v)&&v.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork&&
+            v.ToString()==ip&&v.GetAddressBytes()[0]>0&&v.GetAddressBytes()[0]<224&&v.GetAddressBytes()[0]!=127;
+    }
+    internal static Evidence Resolve(List<Evidence> observed, Input r) {
+        var same=observed.Where(x=>NormalMac(x.mac)==NormalMac(r.mac)).ToArray();
+        if(same.Length==0) throw new Exception("O SDK não confirmou o MAC nesta interface. Repita a busca local.");
+        if(same.Any(x=>x.ip!=r.ip))throw new Exception("O IP do MAC mudou. Atualize a busca local e confira o favorito.");
+        if(observed.Any(x=>x.ip==r.ip && NormalMac(x.mac)!=NormalMac(r.mac)))
+            throw new Exception("Conflito de IP na descoberta do SDK. Isole a câmera antes de inicializar.");
+        var e=same[0];
+        if(same.Any(x=>x.serial!=e.serial || x.state!=e.state || x.reset!=e.reset) ||
+           (!String.IsNullOrWhiteSpace(r.serial)&&!String.Equals(e.serial,r.serial.Trim(),StringComparison.OrdinalIgnoreCase)))
+            throw new Exception("Série ou estado divergente na descoberta do SDK. Atualize a busca.");
+        return e;
+    }
+    static Evidence ProbeActivation(Input r,bool broadcast){
+        var observed=new List<Evidence>();
+        Found found=delegate(IntPtr p,IntPtr ctx){
+            if(p==IntPtr.Zero)return;
+            var item=new Evidence{ip=ReadText(p,4,64),mac=ReadText(p,macOffset,40),serial=ReadText(p,SerialOffset,48),
+                state=Marshal.ReadByte(p,initOffset)&3,reset=Marshal.ReadByte(p,initOffset+1)};
+            if(!ValidAddress(item.ip))return;
+            lock(observed)observed.Add(item);
+        };
+        if(broadcast)Broadcast(r.local,found);
+        else{
+            var query=Sized(QuerySize);
+            BitConverter.GetBytes(1).CopyTo(query,4);Put(query,8,64,r.ip);
+            CLIENT_SearchDevicesByIPs(query,found,IntPtr.Zero,r.local,4000);
+        }
+        GC.KeepAlive(found);
+        lock(observed)return Resolve(observed,r);
+    }
     internal static void Activate(Input r) {
         OpenSdk();
         try {
-            var query=Sized(QuerySize);
-            BitConverter.GetBytes(1).CopyTo(query,4);
-            Put(query,8,64,r.ip);
-            int state=-1, reset=0;
-            string sdkMac=null;
-            Found found=delegate(IntPtr p,IntPtr ctx) {
-                // DEVICE_NET_INFO_EX through szNewPassWord (verified common prefix).
-                if(p==IntPtr.Zero || ReadText(p,4,64)!=r.ip || NormalMac(ReadText(p,macOffset,40))!=NormalMac(r.mac)) return;
-                sdkMac=ReadText(p,macOffset,40);
-                reset=Marshal.ReadByte(p,initOffset+1);
-                state=Marshal.ReadByte(p,initOffset)&3;
-            };
-            if(!CLIENT_SearchDevicesByIPs(query,found,IntPtr.Zero,r.local,4000) || state<0)
-                throw new Exception("O SDK não confirmou o IP e o MAC na placa selecionada.");
-            if(state!=1) throw new Exception(state==2?"Esta câmera já foi inicializada.":"A câmera não anunciou suporte à inicialização.");
+            var e=ProbeActivation(r,r.outside);
+            if(e.state!=1) throw new Exception(e.state==2?"Esta câmera já foi inicializada.":"A câmera não anunciou suporte à inicialização.");
+            r.serial=e.serial;
             var input=Sized(AccountSize);
-            Put(input,4,40,sdkMac);
-            Put(input,44,128,"admin");
-            Put(input,172,128,r.password);
-            if(!string.IsNullOrEmpty(r.email)) {
-                if((reset&2)==0) throw new Exception("Este modelo não anunciou recuperação por e-mail.");
-                Put(input,332,64,r.email);
-            }
-            input[397]=(byte)reset;
             try {
-                if(!CLIENT_InitDevAccount(input,Sized(4),5000,r.local))
-                    throw new Exception("Inicialização recusada pelo SDK (0x"+CLIENT_GetLastError().ToString("X8")+"). Confira os requisitos de senha e recuperação do modelo.");
+                Put(input,4,40,e.mac);
+                Put(input,44,128,"admin");
+                Put(input,172,128,r.password);
+                if(!string.IsNullOrEmpty(r.email)) {
+                    if((e.reset&2)==0) throw new Exception("Este modelo não anunciou recuperação por e-mail.");
+                    Put(input,332,64,r.email);
+                }
+                input[397]=(byte)e.reset;
+                if(r.sending!=null)r.sending();
+                bool accepted=CLIENT_InitDevAccount(input,Sized(4),7000,r.local);
+                uint code=accepted?0:CLIENT_GetLastError();
+                System.Threading.Thread.Sleep(1200);
+                Evidence after;
+                try{after=ProbeActivation(r,r.outside);}
+                catch{throw new Exception("Envio realizado, retorno não confirmado. Repita a busca local antes de tentar novamente.");}
+                if(!accepted && after.state==2)throw new Exception("Câmera inicializada, mas o SDK não confirmou a senha. Confira o acesso antes de continuar.");
+                if(after.state!=2)throw new Exception(accepted?"SDK aceitou o pedido, mas a inicialização ainda não foi confirmada. Atualize a busca.":
+                    "Inicialização não confirmada (SDK 0x"+code.ToString("X8")+"). Confira senha, recuperação e estado na busca local.");
             } finally { Array.Clear(input,0,input.Length); }
         } finally { CLIENT_Cleanup(); }
     }
     // Offsets in DEVICE_NET_INFO_EX for both verified SDKs.
     const int SerialOffset=364, FirmwareOffset=412, DetailOffset=540, HttpPortOffset=796, ExtendedDetailOffset=879;
-    internal static DiscoveryResult Search(string local,string[] targets) {
-        if(targets==null || targets.Length==0 || targets.Length>1024)throw new Exception("Faixa inválida para o SDK.");
+    internal static DiscoveryResult Search(string local,string[] targets,bool includeLocal=false) {
+        if(targets==null || (targets.Length==0&&!includeLocal) || targets.Length>1024)throw new Exception("Faixa inválida para o SDK.");
         var records=new Dictionary<string,Device>();
         var warnings=new List<string>();
         OpenSdk();
         try {
-            for(int start=0;start<targets.Length;start+=256){
-                var batch=targets.Skip(start).Take(256).ToArray();
-                var allowed=new HashSet<string>(batch);
-                var query=Sized(QuerySize);
-                BitConverter.GetBytes(batch.Length).CopyTo(query,4);
-                for(int i=0;i<batch.Length;i++)Put(query,8+i*64,64,batch[i]);
-                Found callback=delegate(IntPtr p,IntPtr context){
+            Action<IntPtr,HashSet<string>> collect=delegate(IntPtr p,HashSet<string> allowed){
                     if(p==IntPtr.Zero)return;
                     string ip=ReadText(p,4,64);
-                    if(!allowed.Contains(ip))return;
+                    if(allowed!=null&&!allowed.Contains(ip))return;
+                    if(!ValidAddress(ip))return;
                     string kind=ReadText(p,240,32);
                     string model=ReadText(p,ExtendedDetailOffset,64);
                     if(string.IsNullOrWhiteSpace(model))model=ReadText(p,DetailOffset,32);
@@ -298,10 +347,24 @@ internal static class CameraInit {
                     };
                     int init=Marshal.ReadByte(p,initOffset)&3;
                     if(init==1 || init==2)fields["initialization"]=init==1?"new":"ready";
+                    if(init==1)fields["init_email"]=(Marshal.ReadByte(p,initOffset+1)&2)!=0?"yes":"no";
                     if(port>0 && port<=65535)fields["port"]=port.ToString();
                     var device=new Device {IP=ip,MAC=NormalMac(ReadText(p,200,40)),Model=model,Info=fields,
                         Source="SDK Intelbras/Dahua",URL=root+"onvif/device_service",WebURL=root};
                     lock(records)records[device.Identity]=device;
+            };
+            if(includeLocal){
+                try{Broadcast(local,delegate(IntPtr p,IntPtr context){collect(p,null);});}
+                catch(Exception err){warnings.Add(err.Message);}
+            }
+            for(int start=0;start<targets.Length;start+=256){
+                var batch=targets.Skip(start).Take(256).ToArray();
+                var allowed=new HashSet<string>(batch);
+                var query=Sized(QuerySize);
+                BitConverter.GetBytes(batch.Length).CopyTo(query,4);
+                for(int i=0;i<batch.Length;i++)Put(query,8+i*64,64,batch[i]);
+                Found callback=delegate(IntPtr p,IntPtr context){
+                    collect(p,allowed);
                 };
                 if(!CLIENT_SearchDevicesByIPs(query,callback,IntPtr.Zero,local,5000))
                     warnings.Add("Falha no lote "+batch[0]+" a "+batch[batch.Length-1]+" (SDK 0x"+CLIENT_GetLastError().ToString("X8")+").");

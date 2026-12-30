@@ -21,10 +21,10 @@ internal static class Maintenance {
         if(error!=null)throw error;
         return path;
     }
-    public static void Initialize(Request r, Uri endpoint) {
+    public static void Initialize(Request r, Uri endpoint, Cable link) {
         if (!System.Text.RegularExpressions.Regex.IsMatch(r.mac??"", @"\A[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\z") || String.IsNullOrEmpty(r.password))
             throw new Exception("Informe o MAC da câmera e a nova senha.");
-        CameraInit.Activate(new CameraInit.Input {local=r.local,ip=endpoint.Host,mac=r.mac,password=r.password,email=r.email});
+        CameraInit.Activate(new CameraInit.Input {local=r.local,ip=endpoint.Host,mac=r.mac,password=r.password,email=r.email,serial=r.serial,outside=link.OutsideSubnet(endpoint.Host),sending=()=>r.phase="sending"});
     }
     internal static string Digest(FileStream file){
         if(CameraBackup.IsProtected(file))throw new Exception("Cópia protegida do piloto. Não envie este arquivo como backup nativo ou firmware.");

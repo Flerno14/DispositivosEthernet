@@ -1,6 +1,12 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.15.0 • Windows
+Versão 6.15.1 • Windows
+
+Inicialização após restauração de fábrica • 6.15.1
+• Selecione a placa conectada à câmera e use Busca local. O SDK também recebe anúncios IPv4 de equipamentos com endereço de fábrica fora da sub-rede. A busca por faixa isolada continua restrita aos IPs selecionados.
+• Confira o MAC do favorito e o número de série. Em Manutenção, escolha Inicializar e confirme a nova senha. Se houver câmeras com o mesmo endereço de fábrica, conecte uma por vez.
+• A aplicação consulta o estado antes e após um único envio. Quando o resultado estiver indefinido, repita a busca local antes de qualquer nova operação.
+• Inicializar não altera o endereço IP. Para acessar o painel de uma câmera fora da sub-rede, ajuste a rede separadamente.
 
 Configuração de vídeo individual e em lote • 6.15.0
 • Em Manutenção ou na janela de vídeo antes de iniciar a reprodução, escolha Configurar vídeo. Para vários dispositivos, marque as câmeras na Central e escolha Configurar vídeo. Confira se há câmeras marcadas fora do filtro.

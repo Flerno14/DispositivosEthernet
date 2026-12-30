@@ -143,14 +143,14 @@ public static class Net {
   }
   return found.Values.ToList();
  }
- internal static DiscoveryResult SearchSdk(Cable link,List<string> addresses) {
-  if(addresses.Count==0)return new DiscoveryResult();
+ internal static DiscoveryResult SearchSdk(Cable link,List<string> addresses,bool includeLocal=false) {
+  if(addresses.Count==0&&!includeLocal)return new DiscoveryResult();
   if(String.IsNullOrEmpty(CameraInit.EmbeddedRoot)){
    var partialResult=new DiscoveryResult();
    partialResult.Warnings.Add("SDK indisponível. Exibindo respostas das outras fontes.");
    return partialResult;
   }
-  try {return CameraInit.Search(link.IP.ToString(),addresses.ToArray());}
+  try {return CameraInit.Search(link.IP.ToString(),addresses.ToArray(),includeLocal);}
   catch(Exception e){
    var result=new DiscoveryResult();
    result.Warnings.Add("Busca por SDK: "+e.Message);
@@ -212,7 +212,7 @@ public static class Net {
   var addresses=LocalResponders(link,devices);
   if(addresses.Count>1024)result.Warnings.Add("Complemento pelo SDK limitado a 1.024 equipamentos.");
   if(report!=null)report("sdk",0,0);
-  var sdk=SearchSdk(link,addresses.Take(1024).ToList());
+  var sdk=SearchSdk(link,addresses.Take(1024).ToList(),true);
   if(report!=null)report("merge",0,0);
   return FinishDiscovery(result,devices,sdk,()=>ReadArp(link.IP));
  }

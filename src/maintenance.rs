@@ -1014,9 +1014,10 @@ impl App {
         }
         let form = &mut self.maintenance;
         if action == 0 {
-            ui.label(
-                "Defina a senha inicial da conta admin. A inicialização usa o SDK incorporado.",
-            );
+            ui.label("Defina a senha inicial de admin. O SDK confere a identidade e o estado antes e depois do envio.");
+            if d.outside {
+                caption(ui,"Fora da sub-rede · a descoberta local usa o MAC. Inicializar mantém o IP atual. Depois, ajuste a rede em Configuração.");
+            }
             ui.columns(2, |cols| {
                 form_field(
                     &mut cols[0],
@@ -1092,12 +1093,12 @@ impl App {
             );
         }
         if action == 0 {
-            form_field(
-                ui,
-                "E-mail de recuperação (quando exigido pelo modelo)",
-                &mut form.email,
-                false,
-            );
+            if d.detail("init_email") == "no" {
+                form.email.clear();
+                caption(ui, "Este equipamento não anunciou recuperação por e-mail.");
+            } else {
+                form_field(ui, "E-mail de recuperação (quando exigido pelo modelo)", &mut form.email, false);
+            }
             if d.mac.is_empty() {
                 ui.label("Inicialização indisponível até que a descoberta identifique o MAC.");
             }

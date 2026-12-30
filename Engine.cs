@@ -118,7 +118,7 @@ public static class Engine {
             return new {ip=endpoint.Host,model=(string)device.Element(Net.D+"Model"),serial=serial,hardware=(string)device.Element(Net.D+"HardwareId"),firmware=(string)device.Element(Net.D+"FirmwareVersion"),
                 artifact=String.IsNullOrWhiteSpace(r.file)?null:Maintenance.Review(r.file)};
         }
-        if(r.op=="initialize"){Maintenance.Initialize(r,endpoint);return new {}; }
+        if(r.op=="initialize"){Maintenance.Initialize(r,endpoint,link);return new {}; }
         if(r.op=="restore" || r.op=="firmware"){Maintenance.Upload(r,link.IP,endpoint);return new {}; }
         var account=new NetworkCredential(r.user,r.password);
         if(r.op=="details")return WebCamera.Details(link.IP,endpoint,account);

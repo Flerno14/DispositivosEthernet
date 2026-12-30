@@ -829,6 +829,13 @@ impl App {
             None
         };
         let data = reply.result.map_err(|e| {
+            if op == "initialize" {
+                self.maintenance.review = false;
+                if !e.before_send {
+                    self.maintenance.password.clear();
+                    self.maintenance.repeat.clear();
+                }
+            }
             if op == "reboot" && !e.before_send {
                 self.watch_restart(self.maintenance.serial.clone(), login.take());
                 self.maintenance = Default::default();
@@ -1371,7 +1378,7 @@ impl App {
                 self.maintenance = Default::default();
                 self.clear_ports();
                 self.status = match op {
-                    "initialize" => "O SDK confirmou a inicialização. Entre com a nova senha.",
+                    "initialize" => "Inicialização confirmada pelo SDK. Confira a rede antes de entrar com a nova senha.",
                     "restore" => {
                         "Backup aceito. Após o reinício, busque a câmera e confira a configuração."
                     }

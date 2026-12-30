@@ -94,7 +94,7 @@ internal static class RangeDiscovery {
                 var found=Net.LocalResponders(link,localTask.GetAwaiter().GetResult().Devices);
                 sdkTargets.AddRange(found.Take(1024).Except(sdkTargets).ToArray());
             }
-            var sdkResult=Net.SearchSdk(link,sdkTargets.Take(1024).ToList());
+            var sdkResult=Net.SearchSdk(link,sdkTargets.Take(1024).ToList(),includeLocal);
             if(sdkTargets.Count>1024){
                 var extra=Net.SearchSdk(link,sdkTargets.Skip(1024).ToList());
                 sdkResult.Devices.AddRange(extra.Devices);
