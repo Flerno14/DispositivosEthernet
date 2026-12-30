@@ -509,7 +509,7 @@ impl App {
                         .wrap(),
                 )
                 .on_hover_text(&self.activity.refreshed);
-                if self.scope_changed() {
+                if self.busy != "scan" && self.scope_changed() {
                     ui.colored_label(
                         NEW_DEVICE,
                         "Busca alterada. Pesquise novamente para atualizar a lista.",

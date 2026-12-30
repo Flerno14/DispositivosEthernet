@@ -784,11 +784,22 @@ impl App {
         if !self.inventory.warning.is_empty() {
             ui.colored_label(Color32::DARK_RED, &self.inventory.warning);
         }
-        if self.page != Page::Discovery
-            && self.list.status != device_list::StatusFilter::All
-            && ui.button("Limpar filtro de estado da busca").clicked()
-        {
-            self.list.reset_status();
+        use device_list::StatusFilter::*;
+        if self.page != Page::Discovery && self.list.status != All {
+            let state = match self.list.status {
+                Changed => "Mudanças",
+                Conflict => "Conflitos",
+                Cache => "Cache ARP",
+                Pending => "Sem confirmação",
+                All => "",
+            };
+            if ui
+                .button(format!("Estado · {state}  ×"))
+                .on_hover_text("Remover filtro de estado da descoberta")
+                .clicked()
+            {
+                self.list.reset_status();
+            }
         }
         let (clients, tags) = options(
             self.devices
@@ -948,40 +959,87 @@ impl App {
         }
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 4.;
-            inventory_filters(ui, inv, &clients, &tags);
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .toggle_value(&mut inv.unassigned, "Sem cliente")
-                    .changed()
-                {
-                    inv.client.clear();
+            let compact = ui.available_width() < 720. || ui.ctx().screen_rect().height() < 600.;
+            let advanced = |ui: &mut egui::Ui, inv: &mut Inventory| {
+                if compact {
+                    filter_pair(ui, &mut inv.client, &mut inv.group, clients, tags);
+                } else {
+                    inventory_filters(ui, inv, clients, tags);
                 }
-                if ui
-                    .toggle_value(&mut inv.current_only, "Na busca atual")
-                    .changed()
-                {
-                    inv.missing = false;
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .toggle_value(&mut inv.unassigned, "Sem cliente")
+                        .changed()
+                    {
+                        inv.client.clear();
+                    }
+                    if ui
+                        .toggle_value(&mut inv.current_only, "Na busca atual")
+                        .changed()
+                    {
+                        inv.missing = false;
+                    }
+                    if ui
+                        .toggle_value(&mut inv.missing, "Sem confirmação")
+                        .changed()
+                    {
+                        inv.current_only = false;
+                    }
+                    if !inv.site.is_empty()
+                        && ui.button(format!("Local · {} ×", inv.site)).clicked()
+                    {
+                        inv.site.clear();
+                    }
+                    if !compact && ui.button("Limpar filtros").clicked() {
+                        inv.query.clear();
+                        inv.missing = false;
+                        inv.site.clear();
+                        inv.client.clear();
+                        inv.group.clear();
+                        inv.unassigned = false;
+                        inv.current_only = false;
+                    }
+                });
+            };
+            if compact {
+                let count = [
+                    !inv.client.is_empty(),
+                    !inv.group.is_empty(),
+                    !inv.site.is_empty(),
+                    inv.unassigned,
+                    inv.current_only,
+                    inv.missing,
+                ]
+                .into_iter()
+                .filter(|v| *v)
+                .count();
+                let id = ui.make_persistent_id("advanced-inventory");
+                let mut open = ui.data(|d| d.get_temp::<bool>(id).unwrap_or_default());
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut inv.query)
+                            .hint_text("IP, MAC, série, modelo, cliente ou apelido")
+                            .margin(egui::Margin::symmetric(7, 7))
+                            .desired_width((ui.available_width() - 192.).max(85.)),
+                    );
+                    ui.toggle_value(&mut open, format!("Filtros ({count})"));
+                    if ui.button("Limpar").clicked() {
+                        inv.query.clear();
+                        inv.missing = false;
+                        inv.site.clear();
+                        inv.client.clear();
+                        inv.group.clear();
+                        inv.unassigned = false;
+                        inv.current_only = false;
+                    }
+                });
+                ui.data_mut(|d| d.insert_temp(id, open));
+                if open {
+                    advanced(ui, inv);
                 }
-                if ui
-                    .toggle_value(&mut inv.missing, "Sem confirmação")
-                    .changed()
-                {
-                    inv.current_only = false;
-                }
-                if !inv.site.is_empty() && ui.button(format!("Local · {} ×", inv.site)).clicked()
-                {
-                    inv.site.clear();
-                }
-                if ui.button("Limpar filtros").clicked() {
-                    inv.query.clear();
-                    inv.missing = false;
-                    inv.site.clear();
-                    inv.client.clear();
-                    inv.group.clear();
-                    inv.unassigned = false;
-                    inv.current_only = false;
-                }
-            });
+            } else {
+                advanced(ui, inv);
+            }
         });
         if !inv.client.is_empty() {
             inv.unassigned = false;

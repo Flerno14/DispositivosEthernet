@@ -53,7 +53,8 @@ internal static class RangeDiscovery {
         }finally{IcmpCloseHandle(handle);}
     }
 
-    internal static DiscoveryResult Search(Cable link,string text) {
+    internal static DiscoveryResult Search(Cable link,string text,Action<string,int,int> report=null) {
+        if(report!=null)report("routes",0,0);
         var requested=Parse(text);
         uint index=(uint)NetworkInterface.GetAllNetworkInterfaces().Single(n=>n.Id==link.Id).GetIPProperties().GetIPv4Properties().Index;
         var local=Number(link.IP);var mask=link.Mask==null?0:Number(link.Mask);
@@ -69,6 +70,9 @@ internal static class RangeDiscovery {
         var result=new DiscoveryResult();
         if(noRoute>0)result.Warnings.Add(noRoute+" endereço(s) sem rota para a busca complementar pela interface selecionada.");
         if(sdkTargets.Count==0)return result;
+        int completed=0;
+        object progressLock=new object();
+        if(report!=null)report("range",0,targets.Count);
         var sdkSearch=Task.Run(()=>Net.SearchSdk(link,sdkTargets));
         var live=new ConcurrentDictionary<uint,Device>();
         var discovery=Task.Run(()=>VendorDiscovery.DiscoverRange(link.IP,index,targets.Select(Address)));
@@ -78,12 +82,19 @@ internal static class RangeDiscovery {
                 var root="http://"+ip;
                 live[n]=new Device{IP=ip.ToString(),URL=root+"/onvif/device_service",WebURL=root,Source="Resposta ICMP"};
             }
+            if(report!=null)lock(progressLock){
+                completed++;
+                if(completed==targets.Count || completed%Math.Max(1,targets.Count/80)==0)
+                    report("range",completed,targets.Count);
+            }
         });
+        if(report!=null)report("models",0,0);
         var sdk=sdkSearch.GetAwaiter().GetResult();
         var observations=new List<Device>();
         try { observations.AddRange(discovery.GetAwaiter().GetResult()); }
         catch(System.Net.Sockets.SocketException e){result.Warnings.Add("Descoberta de modelo por faixa: "+e.Message);}
         observations.AddRange(live.Values);
+        if(report!=null)report("merge",0,0);
         return Net.FinishDiscovery(result,observations,sdk,
             ()=>Net.ReadArp(link.IP).Where(entry=>targets.Contains(Number(IPAddress.Parse(entry.IP)))));
     }

@@ -1,6 +1,13 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.6.1 • Windows
+Versão 6.7.0 • Windows
+
+Novidades da 6.7.0
+• Cancelar busca interrompe a leitura e mantém a última lista. Aguarde a indicação de cancelamento antes de pesquisar novamente.
+• O rodapé mostra a etapa e o tempo. Em Faixa IPv4 a contagem se refere apenas aos testes ICMP em endereços com rota. O SDK e a identificação de modelos podem continuar depois dessa contagem.
+• Na janela compacta, abra Filtros no inventário. O número indica filtros avançados ativos. Na Central, remova o estado herdado da descoberta pelo botão com o nome do estado.
+• A ação de revisão ou consulta da manutenção fica no rodapé de janelas baixas. A confirmação de alterações continua junto às informações revisadas.
+• Na comparação de rede, o asterisco destaca as alterações propostas. Confira a releitura e o MAC antes de considerar a alteração concluída.
 
 Correções da 6.6.1
 • Histórico — Requer atenção inclui resultados desconhecidos e verificações de retorno sem confirmação, inclusive nos registros antigos.
@@ -14,7 +21,7 @@ Ficha — os campos ausentes ficam resumidos no topo. Consultar novamente pede n
 Histórico — use Requer atenção para filtrar pendências e falhas. Gerenciar permite apagar o histórico completo após confirmação, mesmo com filtro ativo. Abra Relatórios de lotes para consultar os arquivos salvos.
 Central — a revisão individual mostra o total aprovado e ignorado. No resultado, Requer atenção reúne falhas, cancelamentos, pedidos aceitos e resultados sem confirmação. O CSV inclui o lote inteiro.
 
-Abra DispositivosEthernet-6.6.1-x64.exe em Windows de 64 bits ou DispositivosEthernet-6.6.1-x86.exe em Windows de 32 bits. Cada edição traz o NetSDK e o FFmpeg da mesma arquitetura. Não é necessário preparar o SDK ou instalar o IP Utility no computador de destino para as buscas. Na primeira utilização da busca local ou por faixa, da inicialização ou do diagnóstico, a aplicação cria uma cópia da DLL em %LOCALAPPDATA%\DispositivosEthernet em uma subpasta específica do conteúdo. Exige permissão de gravação e carregamento de DLLs nesse local. Se a cópia divergir, o programa recusa o carregamento.
+Abra DispositivosEthernet-6.7.0-x64.exe em Windows de 64 bits ou DispositivosEthernet-6.7.0-x86.exe em Windows de 32 bits. Cada edição traz o NetSDK e o FFmpeg da mesma arquitetura. Não é necessário preparar o SDK ou instalar o IP Utility no computador de destino para as buscas. Na primeira utilização da busca local ou por faixa, da inicialização ou do diagnóstico, a aplicação cria uma cópia da DLL em %LOCALAPPDATA%\DispositivosEthernet em uma subpasta específica do conteúdo. Exige permissão de gravação e carregamento de DLLs nesse local. Se a cópia divergir, o programa recusa o carregamento.
 
 O assistente externo do IP Utility só fica disponível com a instalação do fabricante. A aplicação usa .NET Framework 4.x. A edição x86 incorpora o FFmpeg Win32 8.1.4-41 e usa o SDK de 32 bits. Os componentes foram testados sob Windows x64 em modo de 32 bits. Resta validar em instalação nativa de Windows 32 bits. A compilação x64 mantém o FFmpeg 9.0.2. O inventário e as preferências permanecem no perfil do Windows.
 
@@ -151,7 +158,7 @@ Confira a interface e os valores carregados. Clique em Revisar alteração para 
 O aplicativo usa uma interface nativa em Rust com egui. O mesmo executável inicia um processo auxiliar para as consultas de rede. Uma biblioteca .NET incorporada é carregada a partir de uma cópia privada em %LOCALAPPDATA%\DispositivosEthernet.
 
 Código-fonte
-Para compilar em Windows x64, use Rust com os alvos i686 e x86_64, seus vinculadores e o compilador C# do .NET Framework 4.x. Execute compilar.ps1 -Arquitetura x64 e compilar.ps1 -Arquitetura x86 com as ferramentas correspondentes no PATH. A opção ambas exige ferramentas compatíveis com ambos os alvos. No ambiente GNU local use windres e dlltool LLVM-MinGW para x64 com CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS igual a "-C link-arg=-static -C linker=rust-lld -C linker-flavor=ld.lld". Para x86 use MinGW i686 e link estático. O script gera Rede.dll antes do Cargo. Teste as duas edições com tests\Arquitetura.ps1 -Version 6.6.1 -RequireSdk. Para validar as estruturas x64, compile tests/NetSDK64.cpp em modo de verificação C++17 com a pasta Include/Common do pacote oficial.
+Para compilar em Windows x64, use Rust com os alvos i686 e x86_64, seus vinculadores e o compilador C# do .NET Framework 4.x. Execute compilar.ps1 -Arquitetura x64 e compilar.ps1 -Arquitetura x86 com as ferramentas correspondentes no PATH. A opção ambas exige ferramentas compatíveis com ambos os alvos. No ambiente GNU local use windres e dlltool LLVM-MinGW para x64 com CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS igual a "-C link-arg=-static -C linker=rust-lld -C linker-flavor=ld.lld". Para x86 use MinGW i686 e link estático. O script gera Rede.dll antes do Cargo. Teste as duas edições com tests\Arquitetura.ps1 -Version 6.7.0 -RequireSdk. Para validar as estruturas x64, compile tests/NetSDK64.cpp em modo de verificação C++17 com a pasta Include/Common do pacote oficial.
 
 
 Paleta

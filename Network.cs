@@ -186,7 +186,8 @@ public static class Net {
   result.Consolidate(observations);
   return result;
  }
- public static DiscoveryResult Discover(Cable link){
+ public static DiscoveryResult Discover(Cable link,Action<string,int,int> report=null){
+  if(report!=null)report("local",0,0);
   var local=link.IP;
 
   Func<List<Device>>[] providers={() => DiscoverOnvif(local),() => VendorDiscovery.Discover(local)};
@@ -202,7 +203,9 @@ public static class Net {
   }
   var addresses=LocalResponders(link,devices);
   if(addresses.Count>1024)result.Warnings.Add("Complemento pelo SDK limitado a 1.024 equipamentos.");
+  if(report!=null)report("sdk",0,0);
   var sdk=SearchSdk(link,addresses.Take(1024).ToList());
+  if(report!=null)report("merge",0,0);
   return FinishDiscovery(result,devices,sdk,()=>ReadArp(local));
  }
  public static IPAddress V4(string s){

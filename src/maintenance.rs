@@ -40,6 +40,27 @@ impl Form {
             ..Default::default()
         }
     }
+    fn ready_for_review(&self, d: &Device) -> bool {
+        if d.blocked() || self.review || self.is_menu(d.detail("initialization")) {
+            return false;
+        }
+        if self.action == 0 {
+            return d.detail("initialization") != "ready"
+                && !d.mac.is_empty()
+                && !self.password.is_empty()
+                && self.password == self.repeat;
+        }
+        !self.user.trim().is_empty()
+            && !self.password.is_empty()
+            && (!self.needs_file() || !self.file.trim().is_empty())
+    }
+    fn next_label(&self) -> &'static str {
+        if self.action == 5 {
+            "Consultar NTP"
+        } else {
+            "Revisar operação"
+        }
+    }
     pub(super) fn needs_file(&self) -> bool {
         matches!(self.action, 1 | 2)
     }
@@ -185,6 +206,11 @@ fn operation_menu(ui: &mut egui::Ui, init: &str) -> Option<usize> {
                 } else {
                     LABELS[action]
                 };
+                let name = if matches!(action, 1 | 2) {
+                    format!("{name} · ONVIF")
+                } else {
+                    name.to_string()
+                };
                 col.add_enabled_ui(!ready, |ui| {
                     let b = egui::Button::new(name).min_size(egui::vec2(
                         ui.available_width(),
@@ -216,6 +242,25 @@ const OPS: [&str; 6] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn review_requires_complete_and_unblocked_inputs() {
+        let mut d:Device=serde_json::from_value(json!({"ip":"192.0.2.1","mac":"02-00-00-00-00-01","source":"SDK","onvif":"","web":"","info":{},"model":"M","outside":false})).unwrap();
+        let mut form = Form::selected(2);
+        form.user = "test".into();
+        form.password = "sample".into();
+        assert!(!form.ready_for_review(&d));
+        form.file = "update.bin".into();
+        assert!(form.ready_for_review(&d));
+        d.info.insert("conflict".into(), "true".into());
+        assert!(!form.ready_for_review(&d));
+        d.info.clear();
+        form.action = 0;
+        assert!(!form.ready_for_review(&d));
+        form.repeat = form.password.clone();
+        assert!(form.ready_for_review(&d));
+        form.review = true;
+        assert!(!form.ready_for_review(&d));
+    }
     #[test]
     fn reviewed_file_bound_to_device_and_action() {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -339,11 +384,70 @@ impl App {
             }
         });
     }
+    fn review_maintenance(&mut self) {
+        let action = self.maintenance.action;
+        if action == 0 {
+            self.maintenance.review = true;
+        } else {
+            self.maintenance.check_return = false;
+            self.request(match action {
+                5 => "ntp_review",
+                3 => "clock_review",
+                _ => "maintenance_identity",
+            });
+        }
+    }
+    pub(super) fn maintenance_footer(&mut self, ctx: &egui::Context) {
+        if self.page != Page::Maintenance
+            || ctx.screen_rect().height() >= 600.
+            || self.maintenance.review
+        {
+            return;
+        }
+        let Some(d) = self.chosen.and_then(|i| self.devices.get(i)) else {
+            return;
+        };
+        let f = &self.maintenance;
+        if d.blocked()
+            || f.is_menu(d.detail("initialization"))
+            || (f.action == 0 && d.detail("initialization") == "ready")
+        {
+            return;
+        }
+        let ready = self.busy.is_empty() && !self.confirm && f.ready_for_review(d);
+        let mut next = false;
+        egui::TopBottomPanel::bottom("maintenance-actions")
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::WHITE)
+                    .inner_margin(egui::Margin::symmetric(12, 5)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong(&d.ip);
+                    caption(ui, LABELS[f.action]);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        next = primary(ui, f.next_label(), ready);
+                    });
+                });
+            });
+        if next {
+            self.review_maintenance();
+        }
+    }
     pub(super) fn maintenance_ui(&mut self, ui: &mut egui::Ui) {
         if ui.ctx().screen_rect().height() >= 550. {
             ui.heading("Manutenção");
         }
-        self.compatibility_ui(ui);
+        let compact = ui.ctx().screen_rect().height() < 600.;
+        if !compact
+            || self
+                .chosen
+                .and_then(|i| self.devices.get(i))
+                .is_none_or(|d| self.maintenance.is_menu(d.detail("initialization")))
+        {
+            self.compatibility_ui(ui);
+        }
         if self.devices.is_empty() {
             ui.label(
                 "Busque os dispositivos na interface de rede selecionada para escolher a câmera.",
@@ -400,10 +504,10 @@ impl App {
             return;
         }
         if !self.maintenance.review {
-            if action == 3 {
+            if action == 3 && !compact {
                 caption(ui,"Ajuste único com a hora do computador. Para ajustes periódicos, use Gerenciar NTP.");
             }
-            if action == 5 {
+            if action == 5 && !compact {
                 caption(
                     ui,
                     "O servidor NTP mantém o horário atualizado em intervalos regulares.",
@@ -547,7 +651,9 @@ impl App {
             let web = form.web();
             caption(
                 ui,
-                if web {
+                if compact && web {
+                    "Use uma conta web com permissão de manutenção."
+                } else if web {
                     "Use a conta do painel web com permissão de manutenção. A disponibilidade depende do modelo e firmware."
                 } else {
                     "Use uma conta ONVIF com permissão de manutenção."
@@ -572,7 +678,7 @@ impl App {
                 &mut form.password,
             );
         }
-        let ready = if action == 0 {
+        if action == 0 {
             form_field(
                 ui,
                 "E-mail de recuperação (quando exigido pelo modelo)",
@@ -585,10 +691,7 @@ impl App {
             if !form.repeat.is_empty() && form.repeat != form.password {
                 ui.label("As senhas devem coincidir.");
             }
-            !d.mac.is_empty() && !form.password.is_empty() && form.password == form.repeat
-        } else if action >= 3 {
-            !form.user.trim().is_empty() && !form.password.is_empty()
-        } else {
+        } else if form.needs_file() {
             caption(
                 ui,
                 if action == 1 {
@@ -630,31 +733,9 @@ impl App {
                 self.request("pick_file");
                 return;
             }
-            !form.user.trim().is_empty()
-                && !form.password.is_empty()
-                && !form.file.trim().is_empty()
-        };
-        if primary(
-            ui,
-            if action == 5 {
-                "Consultar NTP"
-            } else {
-                "Revisar operação"
-            },
-            ready,
-        ) {
-            if action == 0 {
-                self.maintenance.review = true;
-            } else {
-                self.maintenance.check_return = false;
-                self.request(if action == 5 {
-                    "ntp_review"
-                } else if action == 3 {
-                    "clock_review"
-                } else {
-                    "maintenance_identity"
-                });
-            }
+        }
+        if !compact && primary(ui, form.next_label(), form.ready_for_review(d)) {
+            self.review_maintenance();
         }
     }
 }

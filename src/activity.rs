@@ -530,6 +530,20 @@ impl App {
             self.batch_reply(reply);
             return Ok(());
         }
+        if reply.op == "scan" && self.scan_control.stopped() {
+            self.busy.clear();
+            self.activity.scope = None;
+            self.error = false;
+            self.status = if self.scanned {
+                "Busca cancelada. Resultados anteriores mantidos."
+            } else {
+                "Busca cancelada."
+            }
+            .into();
+            let target = std::mem::take(&mut self.activity.target);
+            self.activity.record("scan", target, "Cancelada");
+            return Ok(());
+        }
         let op = reply.op.clone();
         let target = if action(&op).is_some() {
             std::mem::take(&mut self.activity.target)
@@ -808,6 +822,32 @@ mod tests {
         assert!(!absent.contains(&"Origem") && !absent.contains(&"MAC"));
         d.info.insert("serial".into(), "ABC".into());
         assert!(!missing_details(&d).contains(&"Número de série"));
+    }
+    #[test]
+    fn cancellation_discards_even_a_completed_scan() {
+        let mut a = setup();
+        let previous = a.devices[0].ip.clone();
+        let when = a.activity.refreshed.clone();
+        a.busy = "scan".into();
+        a.begin_scan();
+        a.scan_control.stop();
+        a.receive(Reply {
+            op: "scan".into(),
+            result: Ok(json!({"devices":[],"warnings":[]})),
+        })
+        .unwrap();
+        assert_eq!(a.devices[0].ip, previous);
+        assert_eq!(a.activity.refreshed, when);
+        assert!(a.busy.is_empty() && a.activity.scope.is_none());
+        assert_eq!(a.activity.events[0].result, "Cancelada");
+        a.scan_control.begin();
+        a.begin_scan();
+        a.receive(Reply {
+            op: "scan".into(),
+            result: Ok(json!({"devices":[],"warnings":[]})),
+        })
+        .unwrap();
+        assert!(a.devices.is_empty());
     }
     #[test]
     fn legacy_and_structured_results() {

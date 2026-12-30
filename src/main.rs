@@ -172,6 +172,8 @@ struct App {
     info_status: String,
     info_ready: bool,
     bridge: Bridge,
+    scan_control: bridge::ScanControl,
+    scan_start: Instant,
     links: Vec<Link>,
     link: usize,
     devices: Vec<Device>,
@@ -207,7 +209,9 @@ struct App {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         navigation::style(&cc.egui_ctx);
-        let mut app = Self::with_bridge(Bridge::new());
+        let control = bridge::ScanControl::default();
+        let mut app = Self::with_bridge(Bridge::new(control.clone()));
+        app.scan_control = control;
         app.activity = activity::Activity::open();
         app.profiles = profiles::Profiles::open();
         app.list.favorites = favorites::Favorites::open();
@@ -216,6 +220,8 @@ impl App {
     }
     fn with_bridge(bridge: Bridge) -> Self {
         Self {
+            scan_control: Default::default(),
+            scan_start: Instant::now(),
             review: Default::default(),
             profiles: Default::default(),
             batch: Default::default(),
@@ -395,6 +401,9 @@ impl App {
         Some((d, old))
     }
     fn request(&mut self, op: &str) {
+        if self.busy == "scan" || (op == "scan" && !self.busy.is_empty()) {
+            return;
+        }
         if matches!(op, "ports" | "apply" | "model" | "panel") {
             if let Some(d) = self.blocked_target() {
                 self.status = d.warning();
@@ -652,6 +661,10 @@ impl App {
         if op == "compatibility" {
             req = json!({"op":"compatibility"});
             self.review.diagnostics = Value::Null;
+        }
+        if op == "scan" {
+            self.scan_control.begin();
+            self.scan_start = Instant::now();
         }
         self.activity.begin(op, &req);
         if self.bridge.tx.send(req).is_err() {
@@ -2189,6 +2202,11 @@ fn primary(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
     .clicked()
 }
 impl eframe::App for App {
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        if self.busy == "scan" {
+            self.scan_control.stop();
+        }
+    }
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         while let Ok(reply) = self.bridge.rx.try_recv() {
             let details = reply.op == "details";
@@ -2238,6 +2256,42 @@ impl eframe::App for App {
                             self.navigate(Page::Configuration);
                         }
                     }
+                    if self.busy == "scan" {
+                        let stopped = self.scan_control.stopped();
+                        let p = self.scan_control.progress();
+                        let seconds = self.scan_start.elapsed().as_secs();
+                        if ui
+                            .add_enabled(
+                                !stopped,
+                                egui::Button::new(if stopped {
+                                    "Cancelando…"
+                                } else {
+                                    "Cancelar busca"
+                                }),
+                            )
+                            .clicked()
+                        {
+                            self.scan_control.stop();
+                        }
+                        ui.spinner();
+                        ui.monospace(format!("{:02}:{:02}", seconds / 60, seconds % 60));
+                        if !stopped {
+                            let narrow = ctx.screen_rect().width() < 650.;
+                            if p.total > 0 {
+                                ui.strong(if narrow { "ICMP" } else { p.label() });
+                                ui.monospace(format!("{} / {}", p.done, p.total));
+                                ui.add(
+                                    egui::ProgressBar::new(p.done as f32 / p.total as f32)
+                                        .desired_width(if narrow { 90. } else { 150. })
+                                        .desired_height(9.)
+                                        .fill(DARK_GREEN),
+                                );
+                            } else {
+                                ui.strong(p.label());
+                            }
+                        }
+                        return;
+                    }
                     if !self.busy.is_empty() {
                         ui.spinner();
                         self.stop_batch_ui(ui);
@@ -2250,6 +2304,7 @@ impl eframe::App for App {
                 });
             });
         self.batch_footer(ctx);
+        self.maintenance_footer(ctx);
         self.workspace_panels(ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(WALL).inner_margin(
@@ -2339,7 +2394,7 @@ impl eframe::App for App {
 }
 fn main() -> eframe::Result {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--diagnostico")) {
-        let b = bridge::Bridge::new();
+        let b = bridge::Bridge::new(Default::default());
         if b.tx.send(serde_json::json!({"op":"compatibility"})).is_ok() {
             if let Ok(reply) = b.rx.recv() {
                 println!(

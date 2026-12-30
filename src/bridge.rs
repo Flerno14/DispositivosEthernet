@@ -4,7 +4,80 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use std::time::{Duration, Instant};
+
+#[derive(Default, Clone, Deserialize)]
+pub struct Progress {
+    pub progress: String,
+    pub done: usize,
+    pub total: usize,
+}
+impl Progress {
+    pub fn label(&self) -> &'static str {
+        match self.progress.as_str() {
+            "local" => "Buscando na rede local",
+            "routes" => "Verificando rotas",
+            "range" if self.total > 0 => "Testando respostas ICMP",
+            "models" | "range" => "Aguardando identificação dos dispositivos",
+            "sdk" => "Consultando modelos pelo SDK",
+            "merge" => "Conferindo MACs e resultados",
+            "fallback" => "Repetindo sem o SDK",
+            _ => "Preparando busca",
+        }
+    }
+}
+#[derive(Default, Clone)]
+pub struct ScanControl {
+    cancel: Arc<AtomicBool>,
+    current: Arc<Mutex<Progress>>,
+}
+impl ScanControl {
+    pub fn begin(&self) {
+        self.cancel.store(false, Ordering::Release);
+        self.set(Progress::default());
+    }
+    pub fn stop(&self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+    pub fn stopped(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
+    }
+    pub fn progress(&self) -> Progress {
+        self.current.lock().unwrap().clone()
+    }
+    fn set(&self, p: Progress) {
+        *self.current.lock().unwrap() = p;
+    }
+    fn wait(&self, rx: &Receiver<String>, limit: Duration) -> Result<Envelope, String> {
+        let start = Instant::now();
+        loop {
+            if self.stopped() {
+                return Err("Busca cancelada.".into());
+            }
+            let remaining = limit.saturating_sub(start.elapsed());
+            if remaining.is_zero() {
+                return Err("Tempo esgotado na busca.".into());
+            }
+            let line = match rx.recv_timeout(remaining.min(Duration::from_millis(50))) {
+                Ok(l) => l,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => return Err("Componente de busca encerrado.".into()),
+            };
+            if let Ok(p) = serde_json::from_str::<Progress>(&line) {
+                if p.done <= p.total {
+                    self.set(p);
+                }
+                continue;
+            }
+            return serde_json::from_str(&line)
+                .map_err(|e| format!("Resposta de busca inválida: {e}"));
+        }
+    }
+}
 
 #[derive(Deserialize)]
 struct Envelope {
@@ -129,13 +202,16 @@ impl Engine {
             output,
         })
     }
-    fn run(&mut self, request: &Value) -> Result<Envelope, String> {
+    fn run(&mut self, request: &Value, scan: Option<&ScanControl>) -> Result<Envelope, String> {
         writeln!(self.input, "{request}")
             .and_then(|_| self.input.flush())
             .map_err(|_| {
                 "Comunicação interrompida. Resultado desconhecido. Confira antes de repetir."
                     .to_owned()
             })?;
+        if let Some(control) = scan {
+            return control.wait(&self.output, deadline("scan"));
+        }
         response(&self.output, deadline(request["op"].as_str().unwrap_or("")))
     }
 }
@@ -184,11 +260,19 @@ fn needs_sdk(r: &Value) -> bool {
     r["op"] == "compatibility" || r["op"] == "initialize" || r["op"] == "scan"
 }
 
-fn dispatch(worker: &mut Option<Engine>, request: &Value, sdk: bool) -> Result<Value, Failure> {
+fn dispatch(
+    worker: &mut Option<Engine>,
+    request: &Value,
+    sdk: bool,
+    scan: Option<&ScanControl>,
+) -> Result<Value, Failure> {
+    if scan.is_some_and(ScanControl::stopped) {
+        return Err(Failure::rejected("Busca cancelada.".into()));
+    }
     if worker.is_none() {
         *worker = Some(Engine::start(sdk).map_err(Failure::rejected)?);
     }
-    match worker.as_mut().unwrap().run(request) {
+    match worker.as_mut().unwrap().run(request, scan) {
         Ok(e) if e.ok => Ok(e.data.unwrap_or(Value::Null)),
         Ok(e) => Err(e.failure()),
         Err(e) => {
@@ -198,6 +282,44 @@ fn dispatch(worker: &mut Option<Engine>, request: &Value, sdk: bool) -> Result<V
     }
 }
 
+#[test]
+fn scan_progress_and_cancel() {
+    let control = ScanControl::default();
+    let (tx, rx) = mpsc::channel();
+    tx.send(r#"{"progress":"range","done":8,"total":16}"#.into())
+        .unwrap();
+    tx.send(r#"{"ok":true,"data":5}"#.into()).unwrap();
+    assert!(control.wait(&rx, Duration::from_secs(1)).unwrap().ok);
+    assert_eq!(control.progress().done, 8);
+    control.stop();
+    assert!(control
+        .wait(&rx, Duration::from_secs(1))
+        .err()
+        .unwrap()
+        .contains("cancelada"));
+    control.begin();
+    assert!(!control.stopped() && control.progress().total == 0);
+}
+#[test]
+fn stopping_while_waiting_does_not_need_a_network_reply() {
+    let control = ScanControl::default();
+    let other = control.clone();
+    let (tx, rx) = mpsc::channel();
+    let worker = std::thread::spawn(move || other.wait(&rx, Duration::from_secs(5)));
+    tx.send(r#"{"progress":"local","done":0,"total":0}"#.into())
+        .unwrap();
+    let since = Instant::now();
+    while control.progress().progress != "local" && since.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(control.progress().progress, "local");
+    control.stop();
+    assert_eq!(
+        worker.join().unwrap().err().as_deref(),
+        Some("Busca cancelada.")
+    );
+    drop(tx);
+}
 #[test]
 fn sdk_routes() {
     use serde_json::json;
@@ -211,22 +333,31 @@ fn sdk_routes() {
 }
 
 impl Bridge {
-    pub fn new() -> Self {
+    pub fn new(control: ScanControl) -> Self {
         let (tx, jobs) = mpsc::channel::<Value>();
         let (done, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let mut native = None;
             let mut sdk = None;
-            for request in jobs {
+            for mut request in jobs {
+                let scan = (request["op"] == "scan").then_some(&control);
+                if scan.is_some() {
+                    request["progress"] = true.into();
+                }
                 let mut result = if needs_sdk(&request) {
-                    dispatch(&mut sdk, &request, true)
+                    dispatch(&mut sdk, &request, true, scan)
                 } else {
-                    dispatch(&mut native, &request, false)
+                    dispatch(&mut native, &request, false, scan)
                 };
                 // A scan is read-only. Never retry writes or use an unverified SDK.
-                if request["op"] == "scan" && result.is_err() && sdk.is_none() {
+                if request["op"] == "scan" && result.is_err() && sdk.is_none() && !control.stopped()
+                {
+                    control.set(Progress {
+                        progress: "fallback".into(),
+                        ..Default::default()
+                    });
                     let failure = &result.as_ref().unwrap_err().message;
-                    if let Ok(mut partial) = dispatch(&mut native, &request, false) {
+                    if let Ok(mut partial) = dispatch(&mut native, &request, false, scan) {
                         if let Some(warnings) = partial["warnings"].as_array_mut() {
                             warnings.push(Value::String(format!("Busca sem SDK. {failure}")));
                         }

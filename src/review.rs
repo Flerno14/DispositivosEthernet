@@ -149,12 +149,42 @@ const FIELDS: [(&str, &str); 4] = [
 pub(super) fn confirmed(plan: &Value, read: &Value) -> bool {
     FIELDS.iter().all(|(key, _)| matches_field(plan, read, key))
 }
+fn proposal(p: &Value, key: &str, old: &str) -> (String, bool) {
+    if key != "dhcp" && p["dhcp"] == true {
+        return ("Automático".into(), p["oldDhcp"] != true);
+    }
+    if key == "gateway" && p[key].is_null() {
+        return ("Preservar".into(), false);
+    }
+    let v = expected(p, key);
+    (
+        field(key, v),
+        !v.is_null() && (v != &p[old] || (key != "dhcp" && p["oldDhcp"] == true)),
+    )
+}
+#[test]
+fn compares_explicit_and_automatic_fields() {
+    let mut p = json!({"previous":"192.0.2.1","address":"192.0.2.2","oldPrefix":24,"prefix":24,"oldGateway":"192.0.2.3","oldDhcp":false,"dhcp":false});
+    assert!(proposal(&p, "address", "previous").1);
+    assert!(!proposal(&p, "prefix", "oldPrefix").1);
+    assert_eq!(
+        proposal(&p, "gateway", "oldGateway"),
+        ("Preservar".into(), false)
+    );
+    p["dhcp"] = json!(true);
+    assert_eq!(
+        proposal(&p, "address", "previous"),
+        ("Automático".into(), true)
+    );
+}
 pub(super) fn network_ui(ui: &mut egui::Ui, p: &Value, actual: Option<&Value>) {
+    caption(ui, "* Campo com alteração proposta");
     egui::ScrollArea::horizontal()
         .id_salt("network_table")
         .show(ui, |ui| {
+            ui.spacing_mut().interact_size.y = 21.;
             egui::Grid::new("compare_network")
-                .spacing([14., 7.])
+                .spacing([12., 5.])
                 .striped(true)
                 .show(ui, |ui| {
                     for title in ["Campo", "Anterior", "Proposto"] {
@@ -170,16 +200,24 @@ pub(super) fn network_ui(ui: &mut egui::Ui, p: &Value, actual: Option<&Value>) {
                             .into_iter()
                             .zip(["previous", "oldPrefix", "oldGateway", "oldDhcp"])
                     {
-                        ui.label(label);
-                        ui.monospace(field(key, &p[old]));
-                        let proposed = if key != "dhcp" && p["dhcp"] == true {
-                            "Automático".into()
-                        } else if key == "gateway" && expected(p, key).is_null() {
-                            "Preservar".into()
+                        let (proposed, changed) = proposal(p, key, old);
+                        if changed {
+                            ui.colored_label(DARK_GREEN, format!("{label} *"));
                         } else {
-                            field(key, expected(p, key))
-                        };
-                        ui.monospace(proposed);
+                            ui.label(label);
+                        }
+                        ui.monospace(field(key, &p[old]));
+                        if changed {
+                            ui.label(
+                                RichText::new(proposed)
+                                    .monospace()
+                                    .strong()
+                                    .color(DARK_GREEN)
+                                    .background_color(SELECT),
+                            );
+                        } else {
+                            ui.monospace(proposed);
+                        }
                         if let Some(r) = actual {
                             ui.monospace(field(key, &r[key]));
                             if matches_field(p, r, key) {
