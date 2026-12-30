@@ -972,6 +972,9 @@ item.restart_port=data["port"].as_u64().and_then(|p|u16::try_from(p).ok()).unwra
                     self.batch.keep_visible(&rows);
                 }
                 if !selected.is_empty() {
+                    if ui.add_enabled(self.busy.is_empty(), egui::Button::new(format!("Configurar vídeo ({})", selected.len()))).clicked() {
+                        self.encoder = Some(encoder::Editor::new(selected.iter().map(|&i| self.devices[i].clone()).collect()));
+                    }
                     ui.menu_button("Seleção", |ui| {
                         if ui.button("Desmarcar todos").clicked() {
                             self.batch.marked.clear();

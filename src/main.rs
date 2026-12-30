@@ -8,6 +8,7 @@ mod device_list;
 mod favorites;
 mod inventory;
 use device_list::{DeviceList, SortBy};
+mod encoder;
 mod health;
 mod maintenance;
 mod navigation;
@@ -169,6 +170,7 @@ struct App {
     scanned_range: Option<(u32, u32)>,
     list: DeviceList,
     maintenance: maintenance::Form,
+    encoder: Option<encoder::Editor>,
     health: Option<health::Check>,
     restart_login: Option<(String, String)>,
     restart: Option<restart::Watch>,
@@ -246,6 +248,7 @@ impl App {
             scanned_range: None,
             list: Default::default(),
             maintenance: Default::default(),
+            encoder: None,
             health: None,
             restart_login: None,
             restart: None,
@@ -2378,6 +2381,7 @@ impl eframe::App for App {
             && self.conflict_view.is_none()
             && self.details.is_none()
             && self.preview.is_none()
+            && self.encoder.is_none()
             && self.health.is_none()
             && self.mosaic.is_none()
             && !self.batch.locked()
@@ -2515,7 +2519,9 @@ impl eframe::App for App {
                         });
                     });
             });
-        if self.health.is_some() {
+        if self.encoder.is_some() {
+            self.encoder_ui(ctx);
+        } else if self.health.is_some() {
             self.health_ui(ctx);
         } else {
             self.device_modal(ctx);

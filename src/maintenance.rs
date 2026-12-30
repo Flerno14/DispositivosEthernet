@@ -750,6 +750,9 @@ impl App {
             {
                 self.health = Some(health::Check::events(d.clone()));
             }
+            if ui.add_enabled(self.busy.is_empty(), egui::Button::new("Configurar vídeo · Resolução, FPS, bitrate e codec")).clicked() {
+                self.encoder = Some(encoder::Editor::new(vec![d.clone()]));
+            }
             if let Some(action) = operation_menu(ui, init) {
                 self.maintenance = Form::selected(action);
             }

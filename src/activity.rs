@@ -88,6 +88,8 @@ pub(super) fn safe_ip(url: &str) -> Option<String> {
 
 fn action(op: &str) -> Option<&'static str> {
     Some(match op {
+        "encoder_review" => "Consulta de codificação",
+        "encoder_apply" => "Configuração de vídeo",
         "video" => "Visualização de vídeo",
         "scan" => "Busca de dispositivos",
         "details" => "Consulta da ficha",
@@ -570,6 +572,10 @@ impl App {
     }
 
     pub(super) fn receive(&mut self, reply: Reply) -> Result<(), String> {
+        if matches!(reply.op.as_str(), "encoder_review" | "encoder_apply") {
+            self.encoder_reply(reply);
+            return Ok(());
+        }
         if self.health.as_ref().is_some_and(|h| h.running())
             && matches!(
                 reply.op.as_str(),

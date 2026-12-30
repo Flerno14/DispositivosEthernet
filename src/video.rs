@@ -465,8 +465,15 @@ impl App {
                 ui.heading(if p.small{"Vídeo · Mosaico"}else{"Vídeo"});ui.strong(&p.device.ip);ui.add(egui::Label::new(RichText::new(&p.device.model).color(SLATE)).truncate()).on_hover_text(&p.device.model);
             });
             ui.separator();
-            if !p.small && p.stream.is_none() && ui.add_enabled(self.busy.is_empty(),egui::Button::new("Verificar vídeo e cartão")).clicked(){
+            if !p.small && p.stream.is_none() {
+                ui.horizontal_wrapped(|ui|{
+                if ui.add_enabled(self.busy.is_empty(),egui::Button::new("Configurar vídeo")).clicked(){
+                    self.encoder=Some(encoder::Editor::new(vec![p.device.clone()]));
+                }
+                if ui.add_enabled(self.busy.is_empty(),egui::Button::new("Verificar vídeo e cartão")).clicked(){
                 self.health=Some(health::Check::new(p.device.clone()));
+                }
+                });
             }
             if p.stream.is_some(){
                 let size=egui::vec2(width,(width*0.62).min(area.height()-185.).max(120.));

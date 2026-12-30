@@ -1,6 +1,15 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.14.0 • Windows
+Versão 6.15.0 • Windows
+
+Configuração de vídeo individual e em lote • 6.15.0
+• Em Manutenção ou na janela de vídeo antes de iniciar a reprodução, escolha Configurar vídeo. Para vários dispositivos, marque as câmeras na Central e escolha Configurar vídeo. Confira se há câmeras marcadas fora do filtro.
+• Selecione o fluxo principal ou o primeiro fluxo extra do canal 1. Use uma conta do painel web com acesso aos equipamentos selecionados. Para contas diferentes, separe os lotes. É necessário um fluxo ativo, número de série identificado e suporte CGI às consultas de configuração e capacidades.
+• Consulte os parâmetros. Escolha H.264 ou H.265, resolução, FPS inteiro e bitrate em kbps. Manter preserva o valor de cada câmera. A consulta mostra os limites informados por cada fluxo. Alguns firmwares impõem restrições adicionais às combinações de valores.
+• Marque Aplicar em cada câmera compatível e avance para Revisar. A edição de qualquer valor limpa as marcações de aprovação. A confirmação final pode interromper o vídeo e a gravação por alguns instantes. O programa não envia comando de reinício.
+• Antes da gravação, a série e os quatro parâmetros são conferidos novamente. A aplicação envia apenas os campos alterados, um equipamento por vez, e confere o resultado por releitura. Parar após esta câmera cancela os envios pendentes e mantém as alterações já realizadas.
+• Consulte o Histórico por equipamento. Em caso de divergência ou falta de confirmação, consulte novamente antes de repetir. O programa não desfaz alterações automaticamente.
+• Teste de integração em simulador CGI local com Node.js 18 ou superior após a compilação — node tests/Encoder.cjs.
 
 Busca por várias faixas e rede local • 6.14.0
 • Em Descoberta, selecione a interface e Faixa IPv4. Use + Adicionar faixa e informe o IP inicial e final de cada intervalo. Marque Incluir busca local para consultar também a rede local na mesma operação. Busca local sozinha ignora as faixas.

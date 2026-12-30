@@ -36,6 +36,7 @@ internal sealed class Request {
     }
     public int prefix;
     public int channel, stream, eventHours;
+    public EncoderValues encoderBefore, encoderNext;
     public bool allEvents, includeLocal;
     public string[] ranges;
     public bool dhcp, report;
@@ -94,6 +95,7 @@ public static class Engine {
             WebCamera.Video(link.IP,endpoint,new NetworkCredential(r.user,r.password),r.channel,r.stream);
             return new {};
         }
+        if(r.op=="encoder_review"||r.op=="encoder_apply")return WebCamera.Encoder(link.IP,endpoint,r);
         if(r.op=="timeline")return RpcRestart.Timeline(r,link.IP,endpoint);
         if(r.op=="media_check")return RpcRestart.MediaCheck(r,link.IP,endpoint);
         if(r.sdkRestart)return CameraInit.Restart(r,endpoint);
