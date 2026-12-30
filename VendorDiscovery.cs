@@ -161,6 +161,11 @@ internal static class VendorDiscovery
             URL = new UriBuilder("http", source.ToString(), port, "/onvif/device_service").Uri.AbsoluteUri
         };
         result.Info["kind"]=Field(info,"DeviceClass");
+        int channels;
+        if(int.TryParse(Field(info,"VideoInputChannels"),out channels)&&channels>=0&&channels<=4096)
+            result.Info["videoInputs"]=channels.ToString();
+        if(int.TryParse(Field(info,"RemoteVideoInputChannels"),out channels)&&channels>=0&&channels<=4096)
+            result.Info["remoteVideoInputs"]=channels.ToString();
         // Only accept an explicit boolean, never infer readiness from connectivity.
         object initialized;
         if(info.TryGetValue("Initialized",out initialized) && initialized is bool)

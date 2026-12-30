@@ -135,7 +135,17 @@ public static class Net {
       foreach(var addr in field.Value.Split((char[])null,StringSplitOptions.RemoveEmptyEntries)){
        Uri u;
        if(Uri.TryCreate(addr,UriKind.Absolute,out u) && u.Host==peer.Address.ToString() && u.UserInfo=="" && (u.Scheme=="http"||u.Scheme=="https") && u.AbsolutePath.ToLowerInvariant().Contains("onvif"))
-        if(!found.ContainsKey(u.Host)||u.Scheme=="https")found[u.Host]=new Device{IP=u.Host,URL=u.AbsoluteUri,Source="ONVIF"};
+       {
+        Device entry;
+        if(!found.TryGetValue(u.Host,out entry))found[u.Host]=entry=new Device{IP=u.Host,URL=u.AbsoluteUri,Source="ONVIF"};
+        if(u.Scheme=="https")entry.URL=u.AbsoluteUri;
+        if(field.Parent!=null && field.Parent.Elements().Any(x=>
+            (x.Name.LocalName=="Types"||x.Name.LocalName=="Scopes") &&
+            x.Value.Split((char[])null,StringSplitOptions.RemoveEmptyEntries).Any(t=>
+                x.Name.LocalName=="Types" ? t.Split(':').Last()=="NetworkVideoTransmitter" :
+                t.Equals("onvif://www.onvif.org/type/video_encoder",StringComparison.OrdinalIgnoreCase))))
+            entry.Info["onvifVideo"]="yes";
+       }
       }
     }catch(SocketException e){if(e.SocketErrorCode!=SocketError.TimedOut)throw;}catch(XmlException){}
    }

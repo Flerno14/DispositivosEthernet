@@ -9,7 +9,8 @@ pub(crate) struct Mosaic {
     diagnostic: Option<usize>,
 }
 pub(super) fn eligible(d: &Device) -> bool {
-    !d.blocked()
+    d.has_video()
+        && !d.blocked()
         && d.detail("initialization") != "new"
         && !d.web.is_empty()
         && !matches!(d.source.as_str(), "Cache ARP" | "Resposta ICMP")
@@ -338,11 +339,11 @@ fn layouts_and_identity() {
         tx: std::sync::mpsc::channel().0,
         rx: std::sync::mpsc::channel().1,
     });
-    let mut d:Device=serde_json::from_value(json!({"ip":"10.0.0.3","mac":"02-00-00-00-00-01","source":"SDK","info":{},"onvif":"","web":"http://10.0.0.3","outside":false,"model":"X"})).unwrap();
+    let mut d:Device=serde_json::from_value(json!({"ip":"10.0.0.3","mac":"02-00-00-00-00-01","source":"SDK","info":{"videoInputs":"1"},"onvif":"","web":"http://10.0.0.3","outside":false,"model":"X"})).unwrap();
     assert!(eligible(&d));
     d.info.insert("inventory_issue".into(), "conflict".into());
     assert!(!eligible(&d));
-    d.info.clear();
+    d.info.remove("inventory_issue");
     a.devices.push(d);
     a.open_mosaic();
     a.open_preview(0);

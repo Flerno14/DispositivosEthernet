@@ -345,6 +345,11 @@ internal static partial class CameraInit {
                         {"kind",kind},{"serial",ReadText(p,SerialOffset,48)},{"firmware",ReadText(p,FirmwareOffset,128)},
                         {"mask",ReadText(p,72,64)},{"gateway",ReadText(p,136,64)}
                     };
+                    // DEVICE_NET_INFO_EX: WORD wVideoInputCh, wRemoteVideoInputCh after nHttpPort.
+                    int inputs=(ushort)Marshal.ReadInt16(p,HttpPortOffset+2);
+                    int remote=(ushort)Marshal.ReadInt16(p,HttpPortOffset+4);
+                    if(inputs<=4096)fields["videoInputs"]=inputs.ToString();
+                    if(remote<=4096)fields["remoteVideoInputs"]=remote.ToString();
                     int init=Marshal.ReadByte(p,initOffset)&3;
                     if(init==1 || init==2)fields["initialization"]=init==1?"new":"ready";
                     if(init==1)fields["init_email"]=(Marshal.ReadByte(p,initOffset+1)&2)!=0?"yes":"no";

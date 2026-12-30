@@ -191,7 +191,7 @@ impl App {
             }
             return;
         }
-        let video = d.detail("initialization") != "new" && !d.web.is_empty();
+        let video = d.has_video() && d.detail("initialization") != "new" && !d.web.is_empty();
         if full_action(ui, "Configurar rede", true) {
             self.enter_configuration();
         }
@@ -461,7 +461,7 @@ impl App {
                     let area = ui.min_rect();
                     let area = egui::Rect::from_min_max(
                         area.min + egui::vec2(38., 0.),
-                        area.max - egui::vec2(92., 0.),
+                        area.max - egui::vec2(if d.has_video() { 92. } else { 50. }, 0.),
                     );
                     choose = ui
                         .interact(area, ui.id().with(("row", i)), egui::Sense::click())
@@ -586,7 +586,8 @@ impl App {
                     )
                     .on_hover_text("Alternar o espaçamento das linhas");
                 }
-                if ui.button("Mosaico 2×2").clicked() {
+                if self.devices.iter().any(Device::has_video) && ui.button("Mosaico 2×2").clicked()
+                {
                     self.open_mosaic();
                 }
                 if !pending

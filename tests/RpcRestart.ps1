@@ -2,7 +2,7 @@ $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 try{
 foreach($arch in 'x64','x86'){
-$exe=(Resolve-Path "../pacote/DispositivosEthernet-6.16.2-$arch.exe").Path
+$exe=(Resolve-Path "../pacote/DispositivosEthernet-6.16.3-$arch.exe").Path
 $links=('{"op":"links"}'| & $exe --rede|Out-String|ConvertFrom-Json).data
 $l=$links|Where-Object {$_.up -and $_.ip}|Select-Object -First 1
 if(!$l){throw "no adapter"}

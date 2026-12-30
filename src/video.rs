@@ -363,7 +363,68 @@ impl Preview {
     }
 }
 
+impl Device {
+    pub(super) fn has_video(&self) -> bool {
+        let kind = self.detail("kind").trim().to_ascii_uppercase();
+        let model = self.model.trim().to_ascii_uppercase();
+        // Switches Smart TS can advertise a placeholder local input.
+        if kind == "TS"
+            || kind.contains("SWITCH")
+            || model.contains("SWITCH")
+            || model
+                .strip_prefix("SMART S")
+                .is_some_and(|s| s.starts_with(|c: char| c.is_ascii_digit()))
+            || matches!(self.source.as_str(), "Cache ARP" | "Resposta ICMP")
+        {
+            return false;
+        }
+        let inputs = [self.detail("videoInputs"), self.detail("remoteVideoInputs")];
+        inputs
+            .iter()
+            .any(|n| matches!(n.parse::<u16>(), Ok(1..=4096)))
+            || (inputs.iter().all(|n| n.is_empty()) && self.detail("onvifVideo") == "yes")
+    }
+}
+
+#[test]
+fn channel_visibility() {
+    let mut d:Device=serde_json::from_value(serde_json::json!({"ip":"192.0.2.10","mac":"","source":"SDK","info":{},"onvif":"","web":"http://192.0.2.10","outside":false,"model":""})).unwrap();
+    for (kind, model, local, remote, expected) in [
+        ("TS", "SMART S2110G-HPA", "1", "0", false),
+        ("TS", "", "1", "0", false),
+        ("", "SMART S2120G-PA 135W", "1", "0", false),
+        ("SWITCH", "X", "1", "0", false),
+        ("IPC", "VIP", "1", "0", true),
+        ("NVR", "X", "0", "32", true),
+        ("VMS", "X", "0", "0", false),
+        ("", "X", "65535", "", false),
+        ("", "X", "", "", false),
+    ] {
+        d.model = model.into();
+        for (key, value) in [
+            ("kind", kind),
+            ("videoInputs", local),
+            ("remoteVideoInputs", remote),
+        ] {
+            d.info.insert(key.into(), value.into());
+        }
+        assert_eq!(d.has_video(), expected, "{kind} {model}");
+        assert_eq!(mosaic::eligible(&d), expected);
+    }
+    d.source = "ONVIF".into();
+    d.info.insert("onvifVideo".into(), "yes".into());
+    assert!(d.has_video());
+    d.info.insert("videoInputs".into(), "0".into());
+    assert!(!d.has_video());
+    d.source = "Cache ARP".into();
+    d.info.insert("videoInputs".into(), "1".into());
+    assert!(!d.has_video());
+}
+
 pub(super) fn play_button(ui: &mut egui::Ui, d: &Device) -> bool {
+    if !d.has_video() {
+        return false;
+    }
     let enabled = !d.blocked() && d.detail("initialization") != "new" && !d.web.is_empty();
     let resp = ui.add_enabled(
         enabled,
@@ -394,6 +455,7 @@ impl App {
         if self.preview.is_none()
             && self.mosaic.is_none()
             && self.busy.is_empty()
+            && d.has_video()
             && !d.blocked()
             && d.detail("initialization") != "new"
             && !d.web.is_empty()
@@ -703,14 +765,14 @@ mod tests {
             onvif: String::new(),
             model: "IPC".into(),
             source: "SDK".into(),
-            info: Default::default(),
+            info: [("videoInputs".into(), "1".into())].into(),
             outside: false,
         });
         for (key, value) in [("initialization", "new"), ("conflict", "true")] {
             app.devices[0].info.insert(key.into(), value.into());
             app.open_preview(0);
             assert!(app.preview.is_none());
-            app.devices[0].info.clear();
+            app.devices[0].info.remove(key);
         }
         app.open_preview(0);
         assert!(app.preview.as_ref().unwrap().stream.is_none());

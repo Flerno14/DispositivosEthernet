@@ -1,6 +1,8 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.16.2 • Windows
+Versão 6.16.3 • Windows
+
+O botão de vídeo e o mosaico usam os canais locais e remotos informados na descoberta. Sem contagem, o aplicativo aceita uma indicação explícita de transmissão ONVIF. Switches Smart e registros apenas de cache ficam fora do vídeo.
 
 Mapa de IPs com altura e colunas adaptáveis para até 256 endereços da mesma faixa /24. Em áreas menores, a rolagem preserva o tamanho dos números.
 

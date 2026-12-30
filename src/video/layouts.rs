@@ -214,7 +214,7 @@ impl Library {
 }
 #[test]
 fn follow_identity_without_secrets() {
-    let mut d:Device=serde_json::from_value(json!({"ip":"192.0.2.3","mac":"02-00-00-00-00-01","source":"SDK","info":{"serial":"S1"},"onvif":"","web":"http://192.0.2.3","outside":false,"model":"X"})).unwrap();
+    let mut d:Device=serde_json::from_value(json!({"ip":"192.0.2.3","mac":"02-00-00-00-00-01","source":"SDK","info":{"serial":"S1","videoInputs":"1"},"onvif":"","web":"http://192.0.2.3","outside":false,"model":"X"})).unwrap();
     let mut p = Preview::new(d.clone());
     p.user = "demo-user".into();
     p.password = "secret-test".into();
@@ -252,7 +252,7 @@ fn follow_identity_without_secrets() {
             && restored.channel == 3
     );
     assert!(c.resolve(&[d.clone(), d.clone()]).is_err());
-    d.info.clear();
+    d.info.remove("serial");
     assert!(c.resolve(&[d.clone()]).is_err());
     d.info.insert("serial".into(), "S2".into());
     assert!(c.resolve(&[d.clone()]).is_err());
