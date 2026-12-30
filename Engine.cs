@@ -9,7 +9,7 @@ using System.Xml.Linq;
 
 internal sealed class Request {
     public string op, adapter, local, url, mode, user, password, token, address, range, file, mac, email, serial, previous, panel, onvif, gateway, oldGateway;
-    public bool progress, allowHttp, sdkBackup, rebootReview;
+    public bool progress, allowHttp, sdkBackup, rebootReview, rpcRestart;
     internal static bool RiskModel(string model){
         string id=System.Text.RegularExpressions.Regex.Replace((model??"").ToUpperInvariant(),"[^A-Z0-9]","");
         return id.Contains("VIP9440DULTRAIAFT");
@@ -91,6 +91,7 @@ public static class Engine {
             WebCamera.Video(link.IP,endpoint,new NetworkCredential(r.user,r.password),r.channel,r.stream);
             return new {};
         }
+        if(r.rpcRestart)return RpcRestart.Execute(r,link.IP,endpoint);
         if(r.op=="backup_review" || r.op=="camera_backup") return CameraBackup.Export(r,link.IP,endpoint);
         if(r.op=="reconcile"){
             r.op="maintenance_identity";

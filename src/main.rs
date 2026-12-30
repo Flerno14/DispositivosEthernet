@@ -488,6 +488,12 @@ impl App {
             });
             req["password"] = json!(self.maintenance.password);
             req["email"] = json!(self.maintenance.email.trim());
+            if web
+                && self.maintenance.view().0 == 4
+                && matches!(op, "maintenance_identity" | "reboot")
+            {
+                req["rpcRestart"] = json!(!self.maintenance.legacy_cgi);
+            }
             if op == "maintenance_identity" && self.maintenance.view().0 == 4 {
                 req["rebootReview"] = json!(true);
             }
@@ -777,6 +783,10 @@ impl App {
             self.busy.clear();
         }
         let data = reply.result.map_err(|e| {
+            if op == "reboot" && !e.before_send {
+                self.watch_restart(self.maintenance.serial.clone());
+                self.maintenance = Default::default();
+            }
             if matches!(op, "backup_review" | "camera_backup") {
                 self.maintenance.password.clear();
                 self.maintenance.review = false;

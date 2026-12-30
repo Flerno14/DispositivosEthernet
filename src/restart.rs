@@ -1,5 +1,36 @@
 use super::*;
 
+pub(super) fn protocol(onvif: bool, cgi: bool) -> &'static str {
+    if onvif {
+        "ONVIF"
+    } else if cgi {
+        "CGI"
+    } else {
+        "JSON-RPC"
+    }
+}
+
+pub(super) fn select(ui: &mut egui::Ui, d: &Device, onvif: bool, cgi: bool) -> (bool, bool) {
+    let model: String = d
+        .model
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    let affected = model.to_ascii_uppercase().contains("VIP9440DULTRAIAFT");
+    let mut selected = protocol(onvif, cgi);
+    ui.horizontal_wrapped(|ui| {
+        ui.selectable_value(&mut selected, "JSON-RPC", "Painel web (JSON-RPC)");
+        ui.add_enabled_ui(!affected, |ui| {
+            ui.selectable_value(&mut selected, "CGI", "CGI");
+        });
+        ui.selectable_value(&mut selected, "ONVIF", "ONVIF");
+    });
+    if affected {
+        ui.colored_label(NEW_DEVICE,"CGI bloqueado neste modelo. JSON-RPC ainda sem validação física. Use uma janela de manutenção com acesso local.");
+    }
+    (selected == "ONVIF", selected == "CGI")
+}
+
 pub(super) struct Watch {
     probe: Value,
     serial: String,
@@ -73,7 +104,7 @@ impl App {
             if w.offline {
                 "Aguardando três respostas seguidas do painel…"
             } else {
-                "Reinício aceito. Aguardando queda do painel…"
+                "Aguardando queda do painel. Não repita o comando…"
             }
         );
         if Instant::now() >= w.next {

@@ -81,6 +81,7 @@ impl Status {
 struct Item {
     timeline: reports::Timeline,
     onvif: bool,
+    legacy_cgi: bool,
     index: usize,
     status: Status,
     serial: String,
@@ -212,7 +213,10 @@ impl Batch {
                     } else {
                         item.serial.as_str()
                     },
-                    if item.onvif { "ONVIF" } else { "CGI" },
+                    restart::protocol(
+                        item.onvif,
+                        self.operation != Operation::Reboot || item.legacy_cgi,
+                    ),
                     item.status.label(),
                     if item.evidence.is_empty() {
                         item.reason
@@ -357,7 +361,7 @@ impl App {
             return Err("Endereço incompatível com o protocolo selecionado.".into());
         }
         let req = json!({"op":op,"mode":if item.onvif{"onvif"}else{"web"},"adapter":link.id,"local":link.ip,"url":url,"previous":d.ip,"mac":d.mac,"serial":serial,
-        "rebootReview":review && b.operation==Operation::Reboot,"user":item.user.trim(),"password":item.password,"conflicts":self.devices.iter().filter(|d|d.blocked()).map(|d|&d.ip).collect::<Vec<_>>()});
+        "rpcRestart":b.operation==Operation::Reboot && !item.onvif && !item.legacy_cgi,"rebootReview":review && b.operation==Operation::Reboot,"user":item.user.trim(),"password":item.password,"conflicts":self.devices.iter().filter(|d|d.blocked()).map(|d|&d.ip).collect::<Vec<_>>()});
         if !review {
             item.trace("Execução autorizada · preparando envio");
             item.status = Status::Sent;
@@ -1137,7 +1141,15 @@ impl App {
                     ui.strong(&d.model);
                     ui.monospace(&d.mac);
                 });
-                if item.status == Status::Waiting {
+                if item.status == Status::Waiting && b.operation == Operation::Reboot {
+                    let choice = restart::select(ui, d, item.onvif, item.legacy_cgi);
+                    if choice != (item.onvif, item.legacy_cgi) {
+                        item.clear_login();
+                        item.note.clear();
+                        (item.onvif, item.legacy_cgi) = choice;
+                    }
+                    caption(ui, if item.onvif { &d.onvif } else { &d.web });
+                } else if item.status == Status::Waiting {
                     let mut web = !item.onvif;
                     ui.horizontal_wrapped(|ui| {
                         ui.selectable_value(&mut web, true, "Painel web (CGI)");
@@ -1152,6 +1164,13 @@ impl App {
                 }
                 if item.status == Status::Checked {
                     caption(ui, if item.onvif { &d.onvif } else { &d.web });
+                    caption(
+                        ui,
+                        restart::protocol(
+                            item.onvif,
+                            b.operation != Operation::Reboot || item.legacy_cgi,
+                        ),
+                    );
                     ui.label(&item.identity);
                     ui.colored_label(NEW_DEVICE, b.operation.warning());
                     ui.horizontal_wrapped(|ui| {
@@ -1396,7 +1415,13 @@ impl App {
                     ui.label(&d.model);
                     ui.monospace(&d.mac);
                     if !item.serial.is_empty() {
-                        caption(ui, if item.onvif { "ONVIF" } else { "CGI" });
+                        caption(
+                            ui,
+                            restart::protocol(
+                                item.onvif,
+                                b.operation != Operation::Reboot || item.legacy_cgi,
+                            ),
+                        );
                         caption(ui, &format!("Série {}", item.serial));
                     }
                     let color = match item.status {
@@ -1668,6 +1693,7 @@ mod tests {
         probe(&mut a, &rx, true);
         let second = rx.try_recv().unwrap();
         assert_eq!(second["op"], "reboot");
+        assert_eq!(second["rpcRestart"], true);
         assert_eq!(second["serial"], "b");
         assert_eq!(a.batch.count(Status::Done), 1);
     }
@@ -1815,4 +1841,3 @@ mod tests {
         assert_eq!(app.batch.count(Status::Failed), 1);
     }
 }
-

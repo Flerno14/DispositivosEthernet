@@ -19,6 +19,7 @@ pub(super) struct Form {
     pub(super) identity: String,
     pub(super) serial: String,
     onvif: bool,
+    pub(super) legacy_cgi: bool,
     pub(super) ntp_active: bool,
     pub(super) disable_ntp: bool,
     pub(super) original: Value,
@@ -249,7 +250,8 @@ fn operation_menu(ui: &mut egui::Ui, init: &str) -> Option<usize> {
                 let name = match action {
                     0 if !ready => format!("{name} · SDK"),
                     1 | 2 => format!("{name} · ONVIF"),
-                    3 | 4 => format!("{name} · CGI ou ONVIF"),
+                    3 => format!("{name} · CGI ou ONVIF"),
+                    4 => format!("{name} · JSON-RPC, CGI ou ONVIF"),
                     5 => format!("{name} · CGI"),
                     _ => name.to_string(),
                 };
@@ -312,6 +314,39 @@ mod tests {
         assert!(form.ready_for_review(&d));
         form.review = true;
         assert!(!form.ready_for_review(&d));
+    }
+    #[test]
+    fn rpc_restart_is_default_and_never_selected_for_cgi_or_onvif() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut a = App::with_bridge(Bridge {
+            tx,
+            rx: std::sync::mpsc::channel().1,
+        });
+        a.devices=serde_json::from_value(json!([{"ip":"192.0.2.3","mac":"02-00-00-00-00-03","source":"SDK","onvif":"http://192.0.2.3/onvif","web":"http://192.0.2.3","info":{"serial":"S"},"model":"M","outside":false}])).unwrap();
+        a.select_device(0);
+        for (onvif, legacy) in [(false, false), (false, true), (true, false)] {
+            a.maintenance = Form::selected(4);
+            a.maintenance.onvif = onvif;
+            a.maintenance.legacy_cgi = legacy;
+            a.maintenance.user = "tester".into();
+            a.maintenance.password = "mock".into();
+            a.request("maintenance_identity");
+            let r = rx.try_recv().unwrap();
+            assert_eq!(r["rpcRestart"] == true, !onvif && !legacy);
+            assert_eq!(r["rebootReview"], true);
+            a.receive(Reply {
+                op: "maintenance_identity".into(),
+                result: Ok(json!({"ip":"192.0.2.3","model":"M","serial":"S","firmware":"F"})),
+            })
+            .unwrap();
+            assert!(a.maintenance.review);
+            a.request("reboot");
+            let request = rx.try_recv().unwrap();
+            assert_eq!(request["serial"], "S");
+            assert_eq!(request["rpcRestart"] == true, !onvif && !legacy);
+            assert!(rx.try_recv().is_err());
+            a.busy.clear();
+        }
     }
     #[test]
     fn backup_requires_explicit_review_and_identity() {
@@ -766,6 +801,12 @@ impl App {
                     caption(ui,"O hash identifica o arquivo revisado. Confira a procedência e a compatibilidade com o fabricante.");
                 }
             }
+            if action == 4 {
+                ui.strong(format!(
+                    "Reinício via {}",
+                    restart::protocol(self.maintenance.onvif, self.maintenance.legacy_cgi)
+                ));
+            }
             ui.label(match action {
                 0=>"A conta admin será criada com a senha informada.",
                 1=>"O backup substituirá a configuração atual e poderá alterar o IP e as credenciais.",
@@ -877,7 +918,17 @@ impl App {
                 );
             });
         } else {
-            if matches!(action, 3 | 4) {
+            if action == 4 {
+                let (onvif, legacy_cgi) = restart::select(ui, d, form.onvif, form.legacy_cgi);
+                if (onvif, legacy_cgi) != (form.onvif, form.legacy_cgi) {
+                    *form = Form {
+                        action,
+                        onvif,
+                        legacy_cgi,
+                        ..Default::default()
+                    };
+                }
+            } else if action == 3 {
                 let mut web = form.web();
                 protocol_selector(ui, &mut web);
                 if web != form.web() {

@@ -576,6 +576,7 @@ impl App {
         };
         let key = favorites::normalized_mac(&mac).unwrap_or_default();
         let mut serial = self.inventory.known_serial(&key).to_owned();
+        let unconfirmed = op == "reboot" && reply.result.as_ref().is_err_and(|e| !e.before_send);
         let result = self.accept_reply(reply);
         if serial.is_empty() {
             serial = self.inventory.known_serial(&key).to_owned();
@@ -589,7 +590,7 @@ impl App {
             || result.is_err()
             || (op == "scan" && self.error)
             || (op == "verify_mac" && self.verification.is_some());
-        let outcome = if uncertain {
+        let outcome = if uncertain || unconfirmed {
             "Resultado desconhecido".into()
         } else if result.is_err() {
             "Falha".into()

@@ -1,10 +1,11 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.11.1 • Windows
+Versão 6.11.2 • Windows
 
 Reinício de câmera
-• Bloqueio preventivo de reinício remoto individual e em lote na VIP 9440 D Ultra IA FT com versão 3.146.00IB001.0.R ou sem versão confirmada. O bloqueio é aplicado na revisão e novamente antes do comando. A falha foi observada em uma unidade. A causa interna não foi determinada.
-• Nos demais modelos, a operação individual acompanha a queda e o retorno do painel por até três minutos. Encerrar a espera não cancela o reinício. A disponibilidade do painel não garante vídeo ou gravação.
+• Painel web (JSON-RPC) é o padrão de reinício individual e em lote. A revisão autentica uma sessão e confere a identidade. Após confirmação, uma nova sessão confere a série, solicita a instância MagicBox e envia um único pedido de reinício. Não há troca automática de protocolo ou repetição em caso de erro.
+• Na VIP 9440 D Ultra IA FT, o reinício por CGI permanece bloqueado. O ONVIF mantém a restrição da versão 6.11.1. O JSON-RPC foi testado em simulador. A causa da instabilidade na câmera física continua desconhecida. Use uma janela de manutenção com acesso local à alimentação. Prefira HTTPS com certificado válido.
+• A operação individual acompanha a queda e o retorno do painel por até três minutos. Encerrar a espera não cancela o reinício. A disponibilidade do painel não garante vídeo ou gravação.
 
 Piloto de backup da configuração da câmera
 • Selecione a câmera em Manutenção → Criar backup da câmera. Este recurso é independente do backup do inventário e não altera a configuração da câmera.

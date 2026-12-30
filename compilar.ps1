@@ -22,7 +22,7 @@ try {
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Versão inválida.' }
     $package = New-Item -ItemType Directory -Path pacote -Force
     $compiler = Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-    $sources = @('Engine.cs', 'CameraInit.cs', 'Network.cs', 'RangeDiscovery.cs', 'VendorDiscovery.cs', 'DeviceInterface.cs', 'WebCamera.cs', 'WebSystem.cs', 'Maintenance.cs', 'CameraBackup.cs', 'MacVerification.cs', 'Gateway.cs', 'CameraSystem.cs', 'Video.cs')
+    $sources = @('Engine.cs', 'RpcRestart.cs', 'CameraInit.cs', 'Network.cs', 'RangeDiscovery.cs', 'VendorDiscovery.cs', 'DeviceInterface.cs', 'WebCamera.cs', 'WebSystem.cs', 'Maintenance.cs', 'CameraBackup.cs', 'MacVerification.cs', 'Gateway.cs', 'CameraSystem.cs', 'Video.cs')
     $common = @('/nologo','/codepage:65001','/nowarn:0649','/r:System.Security.dll','/r:System.Windows.Forms.dll','/r:System.Web.Extensions.dll')
     & $compiler @common /target:library /optimize+ /platform:anycpu /out:Rede.dll @sources
     if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar o componente de rede.' }
