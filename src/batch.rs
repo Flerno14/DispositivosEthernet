@@ -185,6 +185,7 @@ impl Batch {
             ..Default::default()
         }
     }
+    pub(super) fn marked_for_monitor(&self, i:usize)->bool {self.marked.contains(&i)}
     pub(super) fn review_position(&self) -> (u8, usize) {
         (self.stage as u8, self.cursor)
     }
@@ -911,6 +912,7 @@ item.restart_port=data["port"].as_u64().and_then(|p|u16::try_from(p).ok()).unwra
                 .count();
             ui.horizontal_wrapped(|ui| {
                 ui.heading("Central");
+                if ui.add_enabled(self.busy.is_empty(),egui::Button::new("Monitorar")).on_hover_text("Verificar a presença dos marcados ou favoritos na rede local").clicked(){self.monitor.open=true;}
                 if ui.add_enabled(self.busy.is_empty() && self.verification.is_none() && self.plan.is_none() && self.connection().usable(),egui::Button::new("Rede por planilha")).on_hover_text("Importar CSV ou XLSX e revisar mudanças de IP pelo SDK").clicked(){self.plan=Some(Default::default());}
                 ui.separator();
                 caption(ui, &format!("{} encontrados", self.devices.len()));

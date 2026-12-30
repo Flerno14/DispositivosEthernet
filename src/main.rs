@@ -19,6 +19,7 @@ mod maintenance;
 mod navigation;
 mod profiles;
 mod plan;
+mod monitor;
 mod range_plan;
 mod reports;
 mod restart;
@@ -167,6 +168,7 @@ enum Page {
 }
 
 struct App {
+    monitor: monitor::Monitor,
     plan: Option<plan::Plan>,
     updates: updater::Updates,
     picker: ip_picker::Picker,
@@ -251,6 +253,7 @@ impl App {
     }
     fn with_bridge(bridge: Bridge) -> Self {
         Self {
+            monitor: Default::default(),
             plan: None,
             picker: Default::default(),
             display: Default::default(),
@@ -2527,6 +2530,7 @@ impl eframe::App for App {
                 self.error = true;
             }
         }
+        self.monitor_tick();
         self.poll_restart();
         self.poll_return();
         if self.busy.is_empty()
@@ -2566,6 +2570,7 @@ impl eframe::App for App {
             )
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    self.monitor_status(ui);
                     if self.verification.is_some() && self.page != Page::Configuration {
                         if ui.button("Verificar MAC pendente").clicked() {
                             self.navigate(Page::Configuration);
@@ -2717,6 +2722,7 @@ impl eframe::App for App {
                 });
             });
         }
+        self.monitor_dialog(ctx);
         self.plan_dialog(ctx,frame);
         self.update_dialog(ctx);
     }

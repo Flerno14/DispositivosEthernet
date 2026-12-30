@@ -45,6 +45,8 @@ internal sealed class Request {
     public bool sdkNetwork;
     public bool allEvents, includeLocal;
     public string[] ranges;
+    public string[] monitored;
+    public string monitorMask;
     public bool dhcp, report;
     public bool disableNtp, verifyOnly;
     internal string phase="before_send";
@@ -80,6 +82,26 @@ public static class Engine {
         if (r.op=="links") return links.Select(c=>new {id=c.Id,mask=c.Mask==null?"":c.Mask.ToString(),routers=c.Routers,name=c.Name,description=c.Description,wireless=c.Wireless,up=c.Up,ip=c.IP==null?"":c.IP.ToString()}).ToArray();
         var link=links.FirstOrDefault(c=>c.Id==r.adapter && c.Up && c.IP!=null && c.IP.ToString()==r.local);
         if (link==null) throw new Exception("A conexão de rede mudou. Confira a placa e o IPv4.");
+        if (r.op=="availability") {
+            if(link.Mask==null || link.Mask.ToString()!=r.monitorMask || r.monitored==null ||
+               r.monitored.Length<1 || r.monitored.Length>8 || r.monitored.Distinct().Count()!=r.monitored.Length)
+                throw new Exception("Confira a interface e os equipamentos selecionados.");
+            foreach(var ip in r.monitored){
+                if(Net.V4(ip).ToString()!=ip || link.OutsideSubnet(ip) || links.Any(c=>c.IP!=null && c.IP.ToString()==ip))
+                    throw new Exception("Destino incompatível com a interface selecionada.");
+            }
+            var results=new object[r.monitored.Length];
+            System.Threading.Tasks.Parallel.For(0,results.Length,
+                new System.Threading.Tasks.ParallelOptions{MaxDegreeOfParallelism=4},i=>{
+                    string ip=r.monitored[i];
+                    var watch=Stopwatch.StartNew();
+                    var observedMac=MacVerification.Resolve(link,ip);
+                    results[i]=new {ip,mac=observedMac,ms=watch.ElapsedMilliseconds};
+                });
+            if(!Cable.All().Any(c=>link.SameConnection(c)))
+                throw new Exception("A interface mudou durante a verificação.");
+            return results;
+        }
         if (r.op=="scan") {
             Action<string,int,int> report=null;
             if(r.progress)report=(stage,done,total)=>Console.WriteLine(new JavaScriptSerializer().Serialize(new {progress=stage,done,total}));

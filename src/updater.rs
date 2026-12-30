@@ -307,7 +307,7 @@ impl Updates {
  if self.prefs!=before{self.save();}
  if self.save_error{ui.colored_label(egui::Color32::DARK_RED,"Não foi possível salvar as preferências.");}
  if self.offer.is_some(){
- if !idle{ui.label("Conclua as operações, feche o vídeo e volte à Descoberta para atualizar.");}
+ if !idle{ui.label("Encerre o monitoramento e as operações, feche o vídeo e volte à Descoberta para atualizar.");}
  else if let Some(end)=self.deadline{ui.strong(format!("Reinício em {} s",end.saturating_duration_since(Instant::now()).as_secs()+1));}
  else{caption(ui,"Salve suas edições. O aplicativo reinicia após o download e mantém uma cópia .bak da versão anterior.");}
  }
@@ -325,7 +325,7 @@ impl Updates {
 }
 impl App {
     pub(super) fn update_dialog(&mut self, ctx: &egui::Context) {
-        let idle = self.plan.is_none() && self.page == Page::Discovery
+        let idle = !self.monitor.block_update() && self.plan.is_none() && self.page == Page::Discovery
             && self.busy.is_empty()
             && !self.polling
             && !self.batch.locked()

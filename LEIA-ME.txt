@@ -1,6 +1,11 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.18.0 • Windows
+Versão 6.19.0 • Windows
+
+Central > Monitorar
+Faça uma busca, marque os equipamentos na Central ou escolha Favoritos da busca. Confira os IPs e os MACs antes de iniciar. Cada sessão monitora até 64 equipamentos identificados na sub-rede da placa selecionada. A consulta usa ARP ativo sem credenciais. Não mede o funcionamento do vídeo, do painel web ou da gravação. O tempo exibido é o da consulta ARP.
+Escolha 30, 60, 120 ou 300 segundos entre o fim de uma rodada e a próxima. Minimize o painel para acompanhar os alertas no rodapé enquanto usa outras telas. Duas ausências consecutivas geram um alerta. Outro MAC no IP gera alerta imediato. O Histórico registra mudanças e recuperações. Sem resposta não comprova que o equipamento esteja desligado.
+Ao trocar a interface, o monitor pausa. Volte à conexão original para retomar. Se uma busca ou configuração indicar mudança de IP ou identidade, confira a descoberta e inicie outra seleção. As operações em andamento têm prioridade. O monitoramento é opcional e termina ao sair do aplicativo. Encerre a sessão antes de instalar uma atualização. Exporte o resumo em CSV antes de iniciar nova seleção.
 
 Central > Rede por planilha
 Faça uma busca local e baixe o modelo CSV na Central. O modelo contém até 256 equipamentos identificados. Mantenha apenas as linhas desejadas. Informe MAC, Novo IP, Máscara e Gateway. Apelido e Série são opcionais. Use CSV UTF-8 separado por ponto e vírgula ou vírgula, ou XLSX simples de uma aba, com dados em texto. Até 4 MB e 256 equipamentos por arquivo. Não inclua fórmulas ou credenciais.

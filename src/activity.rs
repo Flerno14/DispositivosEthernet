@@ -91,6 +91,7 @@ fn action(op: &str) -> Option<&'static str> {
         "encoder_review" => "Consulta de codificação",
         "encoder_apply" => "Configuração de vídeo",
         "video" => "Visualização de vídeo",
+        "availability" => "Disponibilidade na rede",
         "scan" => "Busca de dispositivos",
         "details" => "Consulta da ficha",
         "reconcile" => "Conferência de série",
