@@ -45,6 +45,7 @@ pub(super) struct Picker {
     error: String,
     selected: Option<u32>,
     only: bool,
+    viewport: Option<(i32, i32, bool, bool)>,
 }
 impl App {
     pub(super) fn open_picker(&mut self, i: usize) {
@@ -86,18 +87,38 @@ impl App {
     pub(super) fn picker_ui(&mut self, ctx: &egui::Context) {
         let mut close = false;
         let mut use_ip = None;
-        let response = egui::Modal::new(egui::Id::new("choose-static-ip")).show(ctx, |ui| {
-            let size = ctx.screen_rect().size();
-            ui.set_width((size.x - 60.).clamp(280., 756.));
-            egui::ScrollArea::vertical()
-                .id_salt("picker-body")
-                .max_height((size.y - 64.).max(160.))
-                .show(ui, |ui| {
-                    use_ip = self
-                        .picker
-                        .show(ui, &mut close, (size.y - 370.).clamp(125., 355.));
-                });
-        });
+        self.picker.receive();
+        let screen = ctx.screen_rect().size();
+        let expanded = self.picker.scan.is_some();
+        let pad = if screen.x < 600. || screen.y < 480. {
+            6.
+        } else {
+            14.
+        };
+        let margin = egui::vec2(
+            (screen.x * 0.035).clamp(6., 52.),
+            (screen.y * 0.03).clamp(6., 32.),
+        );
+        let mut size = screen - margin * 2.;
+        if !expanded {
+            size = size.min(egui::vec2(840., 390.));
+        }
+        let id = egui::Id::new("choose-static-ip");
+        // Anchor from the current viewport, independent of the previous frame's content.
+        let area = egui::Modal::default_area(id)
+            .anchor(egui::Align2::LEFT_TOP, (screen - size) * 0.5)
+            .default_size(size)
+            .constrain(false);
+        let frame = egui::Frame::popup(&ctx.style()).inner_margin(pad as i8);
+        let response = egui::Modal::new(id)
+            .area(area)
+            .frame(frame)
+            .show(ctx, |ui| {
+                let inner = size - egui::Vec2::splat(2. * (pad + frame.stroke.width));
+                ui.set_width(inner.x);
+                ui.set_height(inner.y);
+                use_ip = self.picker.show(ui, &mut close);
+            });
         if let Some(ip) = use_ip {
             if self.port == Some(self.picker.port)
                 && self.connection() == self.picker.link
@@ -171,10 +192,51 @@ impl Picker {
         }
         m
     }
-    fn show(&mut self, ui: &mut egui::Ui, close: &mut bool, h: f32) -> Option<Ipv4Addr> {
-        self.receive();
-        let pending = self.worker.is_some();
+    fn show(&mut self, ui: &mut egui::Ui, close: &mut bool) -> Option<Ipv4Addr> {
         ui.heading("Escolher IP no mapa");
+        let gap = ui.spacing().item_spacing.y;
+        let footer = ui.spacing().interact_size.y.max(32.) + 2. * gap;
+        let height = (ui.available_height() - footer).max(32.);
+        let layout = (
+            ui.available_width().round() as i32,
+            height.round() as i32,
+            self.scan.is_some(),
+            self.only,
+        );
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt("picker-body")
+            .auto_shrink([false, false])
+            .min_scrolled_height(24.)
+            .max_height(height);
+        // Scroll offsets from a different column count can hide the range fields.
+        if self.viewport.replace(layout) != Some(layout) {
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        let complete = scroll.show(ui, |ui| self.body(ui, height)).inner;
+        let mut result = None;
+        ui.horizontal(|ui| {
+            if primary(ui, "Usar IP", complete && self.selected.is_some()) {
+                result = self.selected.map(Ipv4Addr::from)
+            }
+            if ui.button("Cancelar").clicked() {
+                *close = true
+            }
+            if let Some(ip) = self.selected {
+                ui.label(
+                    RichText::new(Ipv4Addr::from(ip).to_string())
+                        .strong()
+                        .color(DARK_GREEN),
+                );
+            }
+            if ui.available_width() > 490. {
+                caption(ui, "Apenas o IP será preenchido. Revise antes de aplicar.");
+            }
+        });
+        result
+    }
+    fn body(&mut self, ui: &mut egui::Ui, height: f32) -> bool {
+        let top = ui.cursor().top();
+        let pending = self.worker.is_some();
         caption(
             ui,
             &format!(
@@ -281,35 +343,46 @@ impl Picker {
                 }
             });
             ui.separator();
-            egui::ScrollArea::vertical()
-                .id_salt("cells")
-                .max_height(h)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(4., 4.);
-                    let width = ui.available_width() - 12.;
-                    let cols = (((width + 4.) / 46.).floor() as usize).clamp(1, 16);
-                    let w = ((width + 4.) / cols as f32 - 4.).floor();
-                    let mut first = a;
-                    while first <= b {
-                        let last = (first | 255).min(b);
-                        let items = (first..=last)
-                            .filter(|ip| !self.only || !m.contains_key(ip))
-                            .collect::<Vec<_>>();
-                        if !items.is_empty() {
-                            ui.strong(format!(
-                                "{}x",
-                                suggested_end(&Ipv4Addr::from(first).to_string())
-                            ));
-                            for row in items.chunks(cols) {
-                                ui.horizontal(|ui| {
-                                    for &ip in row {
-                                        let (k, reason) = m
-                                            .get(&ip)
-                                            .map_or((0, "Sem resposta"), |(k, r)| (*k, r.as_str()));
-                                        let chosen = self.selected == Some(ip);
-                                        let active = k == 0 && complete;
-                                        let button = egui::Button::new(
+            caption(
+                ui,
+                "Sem resposta não garante IP livre. Confira as reservas e a faixa DHCP.",
+            );
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(4., 4.);
+                let width = ui.available_width() - 14.;
+                let cols = (((width + 4.) / 44.).floor() as usize).clamp(1, 48);
+                let w = ((width + 4.) / cols as f32 - 4.).floor();
+                let rows = if a >> 8 == b >> 8 {
+                    ((b - a + 1) as usize).div_ceil(cols)
+                } else {
+                    usize::MAX
+                };
+                let cell_h = ((height - (ui.cursor().top() - top) - 32.) / (rows as f32) - 4.)
+                    .floor()
+                    .clamp(28., 46.);
+                ui.spacing_mut().interact_size = egui::vec2(32., cell_h);
+                ui.spacing_mut().button_padding = egui::vec2(4., 3.);
+                let mut first = a;
+                while first <= b {
+                    let last = (first | 255).min(b);
+                    let items = (first..=last)
+                        .filter(|ip| !self.only || !m.contains_key(ip))
+                        .collect::<Vec<_>>();
+                    if !items.is_empty() {
+                        ui.strong(format!(
+                            "{}x",
+                            suggested_end(&Ipv4Addr::from(first).to_string())
+                        ));
+                        for row in items.chunks(cols) {
+                            ui.horizontal(|ui| {
+                                for &ip in row {
+                                    let (k, reason) = m
+                                        .get(&ip)
+                                        .map_or((0, "Sem resposta"), |(k, r)| (*k, r.as_str()));
+                                    let chosen = self.selected == Some(ip);
+                                    let active = k == 0 && complete;
+                                    let button =
+                                        egui::Button::new(
                                             RichText::new((ip & 255).to_string()).color(
                                                 if chosen { Color32::WHITE } else { inks[k] },
                                             ),
@@ -321,44 +394,30 @@ impl Picker {
                                         } else {
                                             egui::Sense::hover()
                                         });
-                                        if ui
-                                            .add_sized([w, 29.], button)
-                                            .on_hover_text(format!(
-                                                "{} · {}",
-                                                Ipv4Addr::from(ip),
-                                                reason
-                                            ))
-                                            .clicked()
-                                            && active
-                                        {
-                                            self.selected = Some(ip)
-                                        }
+                                    if ui
+                                        .add_sized([w, cell_h], button)
+                                        .on_hover_text(format!(
+                                            "{} · {}",
+                                            Ipv4Addr::from(ip),
+                                            reason
+                                        ))
+                                        .clicked()
+                                        && active
+                                    {
+                                        self.selected = Some(ip)
                                     }
-                                });
-                            }
+                                }
+                            });
                         }
-                        first = last + 1;
                     }
-                    if counts[0] == 0 {
-                        ui.label("Nenhum candidato nesta faixa.");
-                    }
-                });
+                    first = last + 1;
+                }
+                if counts[0] == 0 {
+                    ui.label("Nenhum candidato nesta faixa.");
+                }
+            });
         }
-        ui.separator();
-        caption(ui,"Sem resposta não garante IP livre. Confira as reservas e a faixa DHCP. Apenas o IP será preenchido.");
-        let mut result = None;
-        ui.horizontal_wrapped(|ui| {
-            if let Some(ip) = self.selected {
-                ui.strong(Ipv4Addr::from(ip).to_string());
-            }
-            if primary(ui, "Usar IP", complete && self.selected.is_some()) {
-                result = self.selected.map(Ipv4Addr::from)
-            }
-            if ui.button("Cancelar").clicked() {
-                *close = true
-            }
-        });
-        result
+        complete
     }
 }
 fn ui_key(ui: &egui::Ui) -> bool {
@@ -472,5 +531,98 @@ mod tests {
             }
         }
         assert!(rx.try_recv().is_err());
+    }
+    #[test]
+    fn resize_and_scroll_geometry() {
+        let mut app = App::with_bridge(Bridge {
+            tx: std::sync::mpsc::channel().0,
+            rx: std::sync::mpsc::channel().1,
+        });
+        app.picker = example();
+        app.picker.scan = None;
+        let ctx = egui::Context::default();
+        navigation::style(&ctx);
+        ctx.style_mut(|s| s.animation_time = 0.);
+        let mut tick = 0;
+        let mut frame = |app: &mut App, x: f32, y: f32, scroll: bool| {
+            tick += 1;
+            let mut input = egui::RawInput {
+                time: Some(tick as f64 * 0.08),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(x, y),
+                )),
+                ..Default::default()
+            };
+            if scroll {
+                input
+                    .events
+                    .push(egui::Event::PointerMoved(egui::pos2(x / 2., y * 0.55)));
+                input.events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0., -5000.),
+                    modifiers: Default::default(),
+                });
+            }
+            ctx.run(input, |ctx| app.picker_ui(ctx))
+        };
+        for _ in 0..4 {
+            frame(&mut app, 1536., 790., false);
+        }
+        app.picker.scan = Some(Scan {
+            devices: vec![],
+            warnings: vec![],
+        });
+        app.picker.end = "10.0.0.255".into();
+        for (x, y) in [
+            (1536., 790.),
+            (525., 430.),
+            (1024., 620.),
+            (1920., 1010.),
+            (420., 360.),
+            (1536., 790.),
+        ] {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(x, y));
+            let visible = |out: &egui::FullOutput, name: &str| {
+                out.shapes.iter().any(|shape| {
+                    if let egui::Shape::Text(t) = &shape.shape {
+                        let rect = egui::Rect::from_min_size(t.pos, t.galley.size());
+                        return t.galley.text() == name
+                            && screen
+                                .intersect(shape.clip_rect)
+                                .expand(1.)
+                                .contains_rect(rect);
+                    }
+                    false
+                })
+            };
+            for _ in 0..4 {
+                frame(&mut app, x, y, false);
+            }
+            let out = frame(&mut app, x, y, false);
+            for name in [
+                "Escolher IP no mapa",
+                "Usar IP",
+                "Cancelar",
+                "IP inicial",
+                "IP final",
+            ] {
+                assert!(visible(&out, name), "{name} at {x}x{y}");
+            }
+            if x >= 1500. {
+                for i in 1..=255 {
+                    assert!(visible(&out, &i.to_string()), "cell {i} at {x}x{y}");
+                }
+            }
+            // Finish the wheel gesture before simulating the next resize.
+            frame(&mut app, x, y, true);
+            for _ in 0..24 {
+                frame(&mut app, x, y, false);
+            }
+            let out = frame(&mut app, x, y, false);
+            for name in ["Escolher IP no mapa", "Usar IP", "Cancelar", "255"] {
+                assert!(visible(&out, name), "after scroll {name} at {x}x{y}");
+            }
+        }
     }
 }

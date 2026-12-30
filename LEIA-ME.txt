@@ -1,6 +1,8 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.16.0 • Windows
+Versão 6.16.1 • Windows
+
+Mapa de IPs redimensionável conforme a janela, com título e ações fixos e uma única rolagem.
 
 Configuração > IP fixo > Escolher IP no mapa. Verifique até 1.024 endereços na sub-rede privada da placa selecionada. Verde indica ausência de resposta, sem garantia de disponibilidade. Confira reservas e faixas DHCP antes de aplicar. Usar IP preenche apenas o endereço no formulário. Revise máscara e gateway.
 
