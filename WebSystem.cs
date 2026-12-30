@@ -68,6 +68,11 @@ internal static partial class WebCamera {
         if(!authenticated || serial=="" || (!review && String.IsNullOrWhiteSpace(r.serial)) ||
            (!String.IsNullOrWhiteSpace(r.serial) && !serial.Equals(r.serial.Trim(),StringComparison.OrdinalIgnoreCase)))
             throw new Exception("O painel não confirmou o acesso e a série esperada. Confira o equipamento e a compatibilidade CGI.");
+        if((r.op=="reboot" || (r.op=="maintenance_identity" && r.rebootReview)) && global::Request.RiskModel(model)){
+            var firmware=Field(Request(local,endpoint,login,"action=getSoftwareVersion","magicBox"),"version");
+            global::Request.CheckRestart(model,firmware);
+            if(r.op=="maintenance_identity")return new {ip=endpoint.Host,model,serial,firmware};
+        }
         if(r.op=="maintenance_identity")return new {ip=endpoint.Host,model,serial};
         Action<string,string> write=(service,query)=>{
             try {

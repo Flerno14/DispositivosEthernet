@@ -48,6 +48,7 @@ internal static class CameraSystem {
                 ntpActive=mode!="Manual",clock="Hora da câmera: "+observed.ToString("yyyy-MM-dd HH:mm:ss")+" UTC · Diferença para o PC: "+Math.Round(offset.TotalSeconds)+" s · Modo atual: "+mode};
         }
         if(reboot){
+            Request.CheckRestart((string)device.Element(Net.D+"Model"),(string)device.Element(Net.D+"FirmwareVersion"));
             r.phase="sending";try{Net.Call(local,endpoint,r.user,r.password,new XElement(Net.D+"SystemReboot"));}
             catch(WebException e){throw new Exception("Reinício sem confirmação. Aguarde e busque a câmera antes de repetir. "+e.Message);}
             catch(IOException){throw new Exception("A conexão encerrou durante o pedido de reinício. Aguarde e busque a câmera.");}

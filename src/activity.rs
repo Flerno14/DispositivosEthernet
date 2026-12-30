@@ -528,6 +528,10 @@ impl App {
     }
 
     pub(super) fn receive(&mut self, reply: Reply) -> Result<(), String> {
+        if self.restart.is_some() && reply.op == "return_status" {
+            self.restart_reply(reply);
+            return Ok(());
+        }
         if self.batch.pending() && reply.op != "links" {
             self.batch_reply(reply);
             return Ok(());

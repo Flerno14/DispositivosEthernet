@@ -129,7 +129,7 @@ pub(super) struct Batch {
     attention_only: bool,
     marked_only: bool,
 }
-fn valid_url(d: &Device, address: &str) -> bool {
+pub(super) fn valid_url(d: &Device, address: &str) -> bool {
     ["http://", "https://"].iter().any(|s| {
         address.strip_prefix(s).is_some_and(|url| {
             let host = url.split('/').next().unwrap_or("");
@@ -357,7 +357,7 @@ impl App {
             return Err("Endereço incompatível com o protocolo selecionado.".into());
         }
         let req = json!({"op":op,"mode":if item.onvif{"onvif"}else{"web"},"adapter":link.id,"local":link.ip,"url":url,"previous":d.ip,"mac":d.mac,"serial":serial,
-        "user":item.user.trim(),"password":item.password,"conflicts":self.devices.iter().filter(|d|d.blocked()).map(|d|&d.ip).collect::<Vec<_>>()});
+        "rebootReview":review && b.operation==Operation::Reboot,"user":item.user.trim(),"password":item.password,"conflicts":self.devices.iter().filter(|d|d.blocked()).map(|d|&d.ip).collect::<Vec<_>>()});
         if !review {
             item.trace("Execução autorizada · preparando envio");
             item.status = Status::Sent;
@@ -1815,3 +1815,4 @@ mod tests {
         assert_eq!(app.batch.count(Status::Failed), 1);
     }
 }
+

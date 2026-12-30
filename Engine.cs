@@ -9,7 +9,17 @@ using System.Xml.Linq;
 
 internal sealed class Request {
     public string op, adapter, local, url, mode, user, password, token, address, range, file, mac, email, serial, previous, panel, onvif, gateway, oldGateway;
-    public bool progress, allowHttp, sdkBackup;
+    public bool progress, allowHttp, sdkBackup, rebootReview;
+    internal static bool RiskModel(string model){
+        string id=System.Text.RegularExpressions.Regex.Replace((model??"").ToUpperInvariant(),"[^A-Z0-9]","");
+        return id.Contains("VIP9440DULTRAIAFT");
+    }
+    internal static void CheckRestart(string model,string version){
+        if(!RiskModel(model))return;
+        string release=(version??"").Trim().TrimStart('V','v').Split(',')[0].Trim();
+        if(release.Length==0 || release.StartsWith("3.146.00IB001.0.R",StringComparison.OrdinalIgnoreCase))
+            throw new Exception("Reinício bloqueado por precaução. VIP 9440 D Ultra IA FT com firmware 3.146.00IB001.0.R ou versão não confirmada. Houve perda de acesso após reinício. Consulte o suporte Intelbras.");
+    }
     public int backupPort;
     public string[] conflicts, occupied;
     public string backupTransport, fileHash, reviewedModel, reviewedHardware, reviewedFirmware;
@@ -95,6 +105,7 @@ public static class Engine {
             if(String.IsNullOrWhiteSpace(serial))throw new Exception("A câmera não retornou o número de série para confirmação.");
             if(!String.IsNullOrEmpty(r.serial) && !String.Equals(r.serial.Trim(),serial.Trim(),StringComparison.OrdinalIgnoreCase))
                 throw new Exception("O número de série mudou desde a descoberta. Busque novamente.");
+            if(r.rebootReview)Request.CheckRestart((string)device.Element(Net.D+"Model"),(string)device.Element(Net.D+"FirmwareVersion"));
             return new {ip=endpoint.Host,model=(string)device.Element(Net.D+"Model"),serial=serial,hardware=(string)device.Element(Net.D+"HardwareId"),firmware=(string)device.Element(Net.D+"FirmwareVersion"),
                 artifact=String.IsNullOrWhiteSpace(r.file)?null:Maintenance.Review(r.file)};
         }

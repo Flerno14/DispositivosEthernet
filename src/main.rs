@@ -11,6 +11,7 @@ mod maintenance;
 mod navigation;
 mod profiles;
 mod reports;
+mod restart;
 mod review;
 mod runtime;
 mod storage;
@@ -164,6 +165,7 @@ struct App {
     scanned_range: Option<(u32, u32)>,
     list: DeviceList,
     maintenance: maintenance::Form,
+    restart: Option<restart::Watch>,
     conflict_view: Option<String>,
     details: Option<usize>,
     review_login: (String, String),
@@ -235,6 +237,7 @@ impl App {
             scanned_range: None,
             list: Default::default(),
             maintenance: Default::default(),
+            restart: None,
             conflict_view: None,
             details: None,
             review_login: Default::default(),
@@ -485,6 +488,9 @@ impl App {
             });
             req["password"] = json!(self.maintenance.password);
             req["email"] = json!(self.maintenance.email.trim());
+            if op == "maintenance_identity" && self.maintenance.view().0 == 4 {
+                req["rebootReview"] = json!(true);
+            }
             if matches!(op, "backup_review" | "camera_backup") {
                 let f = &self.maintenance;
                 if f.view().0 != 6
@@ -1155,6 +1161,9 @@ impl App {
                         measured["ip"] = json!(d.ip);
                         self.review.clock = Some((d.mac.clone(), measured));
                     }
+                }
+                if op == "reboot" && data["message"].is_string() {
+                    self.watch_restart(self.maintenance.serial.clone());
                 }
                 self.maintenance = Default::default();
                 self.status = data["message"]
@@ -2306,6 +2315,7 @@ impl eframe::App for App {
                 self.error = true;
             }
         }
+        self.poll_restart();
         self.poll_return();
         if self.busy.is_empty()
             && !self.polling
@@ -2383,6 +2393,7 @@ impl eframe::App for App {
                     if !self.busy.is_empty() {
                         ui.spinner();
                         self.stop_batch_ui(ui);
+                        self.stop_watch_ui(ui);
                     }
                     ui.label(RichText::new(&self.status).color(if self.error {
                         Color32::from_rgb(151, 56, 34)
