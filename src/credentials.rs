@@ -221,11 +221,13 @@ impl App {
         let v = &mut self.vault;
         heading(ui, "Credenciais");
         card(ui, |ui| {
+            caption(ui, "Usar estas credenciais");
             let old = (v.personal, v.web);
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut v.personal, false, "Padrão");
                 ui.selectable_value(&mut v.personal, true, "Por câmera");
             });
+            caption(ui, "Tipo de conexão");
             protocol_selector(ui, &mut v.web);
             if old != (v.personal, v.web) {
                 v.clear_draft();
@@ -251,12 +253,15 @@ impl App {
                 },
             );
             caption(ui, "Usuário");
-            ui.add(egui::TextEdit::singleline(&mut v.draft.user).desired_width(340.));
+            ui.add(
+                egui::TextEdit::singleline(&mut v.draft.user)
+                    .desired_width(ui.available_width().min(420.) - 10.),
+            );
             caption(ui, "Senha");
             ui.add(
                 egui::TextEdit::singleline(&mut v.draft.password)
                     .password(true)
-                    .desired_width(340.),
+                    .desired_width(ui.available_width().min(420.) - 10.),
             );
             ui.checkbox(&mut v.remember, "Lembrar no Windows neste computador");
             caption(

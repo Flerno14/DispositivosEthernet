@@ -592,13 +592,19 @@ impl App {
     }
     pub(super) fn inventory_bar(&mut self, ui: &mut egui::Ui, rows: &[usize]) {
         ui.horizontal_wrapped(|ui| {
+            if !self.map_view {
+                caption(
+                    ui,
+                    &format!("{} de {} dispositivos", rows.len(), self.devices.len()),
+                );
+            }
             if !self.activity.refreshed.is_empty() {
                 caption(ui, &format!("Última busca · {}", self.activity.refreshed));
             }
             if ui
                 .add_enabled(
                     !rows.is_empty() && self.busy.is_empty(),
-                    egui::Button::new(format!("Exportar CSV ({})", rows.len())),
+                    egui::Button::new("Exportar CSV"),
                 )
                 .on_hover_text("Salvar os dispositivos filtrados na ordem atual")
                 .clicked()
@@ -659,10 +665,10 @@ impl App {
         }
     }
     pub(super) fn history_ui(&mut self, ui: &mut egui::Ui) {
-        ui.strong(self.profiles.label());
+        heading(ui, "Histórico de operações");
+        caption(ui, &format!("Perfil de busca · {}", self.profiles.label()));
         self.reports_ui(ui);
         let a = &mut self.activity;
-        heading(ui, "Histórico de operações");
         caption(
             ui,
             "Últimas 500 operações neste perfil do Windows · horário local",
@@ -676,7 +682,10 @@ impl App {
             if ui.button("Limpar filtro").clicked() {
                 a.search.clear();
             }
-            if ui.button("Apagar histórico").clicked() {
+            if ui
+                .button(RichText::new("Apagar histórico").color(Color32::DARK_RED))
+                .clicked()
+            {
                 a.clear = true;
             }
         });

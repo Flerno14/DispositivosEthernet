@@ -8,6 +8,7 @@ mod favorites;
 mod inventory;
 use device_list::{DeviceList, SortBy};
 mod maintenance;
+mod navigation;
 mod profiles;
 mod reports;
 mod review;
@@ -34,7 +35,7 @@ const INK: Color32 = Color32::from_rgb(51, 51, 51);
 const SLATE: Color32 = Color32::from_rgb(92, 101, 118);
 const WALL: Color32 = Color32::from_rgb(247, 247, 247);
 const BORDER: Color32 = Color32::from_rgb(212, 214, 219);
-const SELECT: Color32 = Color32::from_rgb(237, 239, 245);
+const SELECT: Color32 = Color32::from_rgb(228, 246, 236);
 const DARK_GREEN: Color32 = Color32::from_rgb(0, 111, 51);
 
 #[derive(Clone, Default, PartialEq, Deserialize)]
@@ -170,17 +171,7 @@ struct App {
 }
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let mut style = (*cc.egui_ctx.style()).clone();
-        style.visuals = egui::Visuals::light();
-        style.visuals.override_text_color = Some(INK);
-        style.visuals.panel_fill = WALL;
-        style.visuals.window_fill = Color32::WHITE;
-        style.visuals.extreme_bg_color = Color32::WHITE;
-        style.visuals.selection.bg_fill = SELECT;
-        style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, BORDER);
-        style.spacing.item_spacing = Vec2::new(10., 8.);
-        style.spacing.interact_size.y = 30.;
-        cc.egui_ctx.set_style(style);
+        navigation::style(&cc.egui_ctx);
         let mut app = Self::with_bridge(Bridge::new());
         app.activity = activity::Activity::open();
         app.profiles = profiles::Profiles::open();
@@ -1301,10 +1292,11 @@ impl App {
         None
     }
     fn filters_ui(&mut self, ui: &mut egui::Ui) {
-        self.profiles_ui(ui);
-        let link = self.connection();
-        ui.heading("Busca");
+        ui.heading("Busca de dispositivos");
         card(ui, |ui| {
+            self.profiles_ui(ui);
+            let link = self.connection();
+            ui.separator();
             caption(ui, "Interface de rede");
             ui.horizontal_wrapped(|ui| {
                 let old = self.link;
@@ -1393,25 +1385,6 @@ impl App {
                     "Interface diferente da preferida. Confira a rede selecionada.",
                 );
             }
-            let scope = if self.custom_range {
-                format!("{} – {}", self.range_start, self.range_end)
-            } else {
-                "Rede local".into()
-            };
-            ui.label(
-                RichText::new(format!(
-                    "{} · {} · {}",
-                    self.profiles.label(),
-                    if link.id.is_empty() {
-                        "Sem interface".into()
-                    } else {
-                        link.label()
-                    },
-                    scope
-                ))
-                .strong()
-                .color(DARK_GREEN),
-            );
             let can_search = ui.is_enabled()
                 && self.preview.is_none()
                 && self.mosaic.is_none()
@@ -1421,7 +1394,7 @@ impl App {
             let refreshing = self.scanned
                 && self.scanned_range == self.current_range()
                 && (!self.custom_range || range_ready);
-            let clicked = primary(
+            let clicked = full_action(
                 ui,
                 if refreshing {
                     "Atualizar busca"
@@ -1434,20 +1407,22 @@ impl App {
                 self.request("scan");
             }
             if !link.id.is_empty() && link.wifi_notice().is_none() {
-                ui.label(
-                    RichText::new(format!(
-                        "{}   ·   {}",
-                        link.description,
-                        if link.usable() {
-                            "Link ativo"
-                        } else if link.up {
-                            "Aguardando IPv4"
-                        } else {
-                            "Sem link físico"
-                        }
-                    ))
-                    .color(SLATE),
-                );
+                ui.add(egui::Label::new(
+                    RichText::new(if link.usable() {
+                        "Conectado"
+                    } else if link.up {
+                        "Aguardando IPv4"
+                    } else {
+                        "Sem conexão"
+                    })
+                    .color(if link.usable() { DARK_GREEN } else { SLATE }),
+                ))
+                .on_hover_text(&link.description);
+                ui.add(
+                    egui::Label::new(RichText::new(&link.description).size(13.).color(SLATE))
+                        .truncate(),
+                )
+                .on_hover_text(&link.description);
             }
         });
     }
@@ -1991,25 +1966,36 @@ fn caption(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).size(13.).color(SLATE));
 }
 fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).size(25.).strong().color(INK));
+    ui.label(RichText::new(text).size(21.).strong().color(INK));
     ui.add_space(6.);
 }
 fn card(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
         .fill(Color32::WHITE)
         .stroke((1., BORDER))
-        .corner_radius(6)
-        .inner_margin(18)
+        .corner_radius(8)
+        .inner_margin(if ui.available_width() < 320. { 12 } else { 16 })
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             draw(ui);
         });
+}
+fn full_action(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
+    ui.add_enabled(
+        enabled,
+        egui::Button::new(RichText::new(text).color(Color32::WHITE).strong())
+            .fill(DARK_GREEN)
+            .stroke((1., DARK_GREEN))
+            .min_size(egui::vec2(ui.available_width(), 36.)),
+    )
+    .clicked()
 }
 fn primary(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
     ui.add_enabled(
         enabled,
         egui::Button::new(RichText::new(text).color(Color32::WHITE).strong())
             .fill(DARK_GREEN)
+            .stroke((1., DARK_GREEN))
             .min_size(Vec2::new(0., 32.)),
     )
     .clicked()
@@ -2045,87 +2031,24 @@ impl eframe::App for App {
                 75
             },
         ));
-        egui::TopBottomPanel::top("header")
-            .frame(egui::Frame::new().fill(INK).inner_margin(16))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(Vec2::splat(32.), egui::Sense::hover());
-                    let p = ui.painter();
-                    p.rect_filled(r, 5, GREEN);
-                    let port = r.shrink(7.);
-                    p.rect_stroke(port, 1, (1.8, Color32::WHITE), egui::StrokeKind::Inside);
-                    for n in 0..4 {
-                        let x = port.left() + 4. + n as f32 * 3.;
-                        p.line_segment(
-                            [
-                                egui::pos2(x, port.top() + 1.),
-                                egui::pos2(x, port.top() + 6.),
-                            ],
-                            (1.4, Color32::WHITE),
-                        );
-                    }
-                    ui.label(
-                        RichText::new("Dispositivos Ethernet")
-                            .color(Color32::WHITE)
-                            .size(20.)
-                            .strong(),
-                    );
-                });
-            });
-        egui::TopBottomPanel::top("nav")
-            .frame(egui::Frame::new().fill(Color32::WHITE).inner_margin(10))
-            .show(ctx, |ui| {
-                ui.add_enabled_ui(
-                    self.busy.is_empty() && !self.confirm && !self.batch.locked(),
-                    |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            for (page, label) in [
-                                (Page::Discovery, "Descoberta"),
-                                (Page::Inventory, "Inventário"),
-                                (Page::Batch, "Central"),
-                                (
-                                    Page::Configuration,
-                                    if self.verification.is_some() {
-                                        "Configuração • MAC pendente"
-                                    } else {
-                                        "Configuração"
-                                    },
-                                ),
-                                (Page::Maintenance, "Manutenção"),
-                                (Page::Credentials, "Credenciais"),
-                                (Page::History, "Histórico"),
-                            ] {
-                                if ui
-                                    .selectable_label(
-                                        self.page == page,
-                                        RichText::new(label).strong().color(if self.page == page {
-                                            DARK_GREEN
-                                        } else {
-                                            SLATE
-                                        }),
-                                    )
-                                    .clicked()
-                                {
-                                    if self.page != page {
-                                        self.review_login = Default::default();
-                                        self.vault.reset();
-                                        self.maintenance = Default::default();
-                                        if page == Page::Configuration {
-                                            self.enter_configuration();
-                                        } else {
-                                            self.page = page;
-                                        }
-                                    }
-                                }
-                            }
-                        });
-                    },
-                );
-            });
+        self.navigation(ctx);
         egui::TopBottomPanel::bottom("status")
-            .frame(egui::Frame::new().fill(SELECT).inner_margin(10))
+            .frame(
+                egui::Frame::new()
+                    .fill(if self.error {
+                        Color32::from_rgb(255, 240, 235)
+                    } else {
+                        Color32::WHITE
+                    })
+                    .inner_margin(egui::Margin::symmetric(16, 8)),
+            )
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    if self.verification.is_some() && self.page != Page::Configuration {
+                        if ui.button("Verificar MAC pendente").clicked() {
+                            self.navigate(Page::Configuration);
+                        }
+                    }
                     if !self.busy.is_empty() {
                         ui.spinner();
                         self.stop_batch_ui(ui);
@@ -2139,11 +2062,19 @@ impl eframe::App for App {
             });
         self.workspace_panels(ctx);
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(WALL).inner_margin(20))
+            .frame(egui::Frame::new().fill(WALL).inner_margin(
+                if ctx.screen_rect().width() < 850. {
+                    10
+                } else {
+                    16
+                },
+            ))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt(("workspace", self.page as u8, self.map_view))
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                    .scroll_bar_visibility(
+                        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                    )
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.add_enabled_ui(self.busy.is_empty() && !self.confirm, |ui| {

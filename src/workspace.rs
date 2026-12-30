@@ -25,7 +25,7 @@ fn address_cells(range: Option<(u32, u32)>, devices: &[Device]) -> BTreeMap<u32,
     cells
 }
 
-const THREE: f32 = 1080.;
+const THREE: f32 = 1160.;
 const TWO: f32 = 830.;
 impl App {
     fn show_info(&mut self, i: usize) {
@@ -55,9 +55,9 @@ impl App {
         if (discovery && width >= THREE) || (!discovery && width >= TWO && !self.devices.is_empty())
         {
             egui::SidePanel::left("tools")
-                .exact_width(302.)
+                .exact_width(310.)
                 .resizable(false)
-                .frame(egui::Frame::new().fill(WALL).inner_margin(12))
+                .frame(egui::Frame::new().fill(WALL).inner_margin(14))
                 .show(ctx, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt(("tools", discovery))
@@ -80,9 +80,9 @@ impl App {
                         });
                 });
         }
-        if discovery && width >= TWO {
+        if discovery && width >= TWO && self.chosen.is_some() {
             egui::SidePanel::right("inspector")
-                .exact_width(266.)
+                .exact_width(284.)
                 .resizable(false)
                 .frame(egui::Frame::new().fill(Color32::WHITE).inner_margin(16))
                 .show(ctx, |ui| {
@@ -136,8 +136,14 @@ impl App {
             ("Gateway", d.detail("gateway")),
         ] {
             if !v.trim().is_empty() {
-                caption(ui, key);
-                ui.label(v);
+                ui.horizontal_top(|ui| {
+                    ui.add_sized(
+                        [65., 18.],
+                        egui::Label::new(RichText::new(key).size(13.).color(SLATE))
+                            .halign(egui::Align::Min),
+                    );
+                    ui.add(egui::Label::new(v).wrap());
+                });
             }
         }
         ui.separator();
@@ -181,21 +187,32 @@ impl App {
             }
             return;
         }
-        if d.detail("initialization") != "new"
-            && !d.web.is_empty()
-            && primary(ui, "Visualizar vídeo", true)
+        let video = d.detail("initialization") != "new" && !d.web.is_empty();
+        if full_action(ui, "Configurar rede", true) {
+            self.enter_configuration();
+        }
+        if video
+            && ui
+                .add_sized(
+                    [ui.available_width(), 32.],
+                    egui::Button::new("Visualizar vídeo"),
+                )
+                .clicked()
         {
             self.open_preview(i);
         }
-        if primary(ui, "Configurar rede", true) {
-            self.enter_configuration();
-        }
-        if ui.button("Manutenção").clicked() {
-            self.page = Page::Maintenance;
-        }
-        if ui.button("Acessar ficha").clicked() {
-            self.show_info(i);
-        }
+        ui.columns(2, |cols| {
+            if cols[0]
+                .button("Ficha")
+                .on_hover_text("Consultar com usuário e senha")
+                .clicked()
+            {
+                self.show_info(i);
+            }
+            if cols[1].button("Manutenção").clicked() {
+                self.navigate(Page::Maintenance);
+            }
+        });
         caption(ui, "A ficha completa exige usuário e senha.");
     }
     pub(super) fn editor_header(&mut self, ui: &mut egui::Ui) {
@@ -229,17 +246,18 @@ impl App {
     }
     pub(super) fn search_ui(&mut self, ui: &mut egui::Ui) {
         let empty = self.list.query.is_empty();
+        let width = ui.available_width();
         ui.horizontal_wrapped(|ui| {
-            let wide = ui.available_width() >= 355.;
-            let reserved = if wide { 93. } else { 0. };
-            ui.add(
-                egui::TextEdit::singleline(&mut self.list.query)
-                    .hint_text("IP, MAC, modelo ou apelido")
-                    .margin(egui::Margin::symmetric(9, 7))
-                    .desired_width(
-                        (ui.available_width() - reserved - if empty { 20. } else { 90. }).max(90.),
-                    ),
-            );
+            let reserve = if width >= 355. { 100. } else { 0. } + if empty { 0. } else { 75. };
+            let field = egui::TextEdit::singleline(&mut self.list.query)
+                .hint_text(if width >= 355. {
+                    "IP, MAC, modelo ou apelido"
+                } else {
+                    "Buscar dispositivo"
+                })
+                .margin(egui::Margin::symmetric(9, 7))
+                .desired_width((width - reserve - 22.).max(85.));
+            ui.add(field);
             if !empty && ui.button("Limpar").clicked() {
                 self.list.query.clear();
             }
@@ -249,6 +267,13 @@ impl App {
     fn rows_ui(&mut self, ui: &mut egui::Ui, rows: &[usize]) {
         if rows.is_empty() {
             caption(ui, "Nenhum resultado para este filtro.");
+            if self.list.filtered() && ui.button("Limpar filtros").clicked() {
+                self.list.query.clear();
+                self.list.client.clear();
+                self.list.group.clear();
+                self.list.favorites.only = false;
+                self.list.reset_status();
+            }
         }
         for &i in rows {
             let d = &self.devices[i];
@@ -264,44 +289,101 @@ impl App {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         self.list.favorites.button(ui, d);
-                        let w = (ui.available_width() - 98.).max(90.);
+                        let w = (ui.available_width() - 90.).max(78.);
                         ui.allocate_ui_with_layout(
                             egui::vec2(w, 38.),
                             egui::Layout::top_down(egui::Align::Min),
                             |ui| {
                                 ui.set_width(w);
+                                ui.spacing_mut().interact_size.y = 19.;
                                 ui.spacing_mut().item_spacing.y = 3.;
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(
-                                        RichText::new(&d.ip).strong().size(16.).color(DARK_GREEN),
-                                    );
-                                    if !d.model.is_empty() {
-                                        ui.strong(&d.model);
-                                    }
-                                    inventory::labels_ui(ui, d);
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    if !d.mac.is_empty() {
-                                        ui.monospace(&d.mac);
-                                    }
-                                    if !d.detail("inventory_issue").is_empty() {
-                                        ui.colored_label(Color32::DARK_RED, "Conferir identidade");
-                                    } else if d.conflict() {
-                                        ui.colored_label(
-                                            Color32::DARK_RED,
-                                            "Possível conflito de IP",
+                                let model = if d.detail("alias").is_empty() {
+                                    &d.model
+                                } else {
+                                    d.detail("alias")
+                                };
+                                let address =
+                                    RichText::new(&d.ip).strong().size(16.).color(DARK_GREEN);
+                                if w >= 260. {
+                                    ui.horizontal(|ui| {
+                                        ui.add_sized(
+                                            [134., 20.],
+                                            egui::Label::new(address).halign(egui::Align::Min),
                                         );
+                                        ui.add(
+                                            egui::Label::new(RichText::new(model).strong())
+                                                .truncate(),
+                                        )
+                                        .on_hover_text(
+                                            format!("{}  {}", d.detail("alias"), d.model),
+                                        );
+                                    });
+                                } else {
+                                    ui.label(address);
+                                    if !model.is_empty() {
+                                        ui.add(egui::Label::new(model).truncate())
+                                            .on_hover_text(model);
                                     }
-                                    let (label, color) = d.state();
+                                }
+                                if !d.detail("inventory_issue").is_empty() {
+                                    ui.colored_label(Color32::DARK_RED, "Conferir identidade");
+                                } else if d.conflict() {
+                                    ui.colored_label(Color32::DARK_RED, "Possível conflito de IP");
+                                }
+                                let (label, color) = d.state();
+                                if w >= 260. {
+                                    ui.horizontal(|ui| {
+                                        ui.add_sized(
+                                            [134., 18.],
+                                            egui::Label::new(
+                                                RichText::new(&d.mac)
+                                                    .monospace()
+                                                    .size(12.)
+                                                    .color(SLATE),
+                                            )
+                                            .halign(egui::Align::Min)
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(&d.mac);
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(label).color(color).size(13.),
+                                            )
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(label);
+                                        if w > 475. {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&d.source).color(SLATE).size(13.),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(&d.source);
+                                        }
+                                    });
+                                } else {
+                                    if !d.mac.is_empty() {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&d.mac).size(12.).monospace(),
+                                            )
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(&d.mac);
+                                    }
                                     ui.colored_label(color, label);
-                                    if !d.detail("change").is_empty() {
-                                        ui.colored_label(DARK_GREEN, d.detail("change"));
-                                    }
-                                    caption(ui, &d.source);
-                                    if d.outside {
-                                        caption(ui, "Fora da sub-rede");
-                                    }
-                                });
+                                }
+                                if d.outside || !d.detail("change").is_empty() {
+                                    ui.horizontal_wrapped(|ui| {
+                                        if d.outside {
+                                            caption(ui, "Fora da sub-rede");
+                                        }
+                                        if !d.detail("change").is_empty() {
+                                            ui.colored_label(DARK_GREEN, d.detail("change"));
+                                        }
+                                    });
+                                }
                             },
                         );
                         play = video::play_button(ui, d);
@@ -328,48 +410,33 @@ impl App {
     }
     pub(super) fn discover_ui(&mut self, ui: &mut egui::Ui) {
         let width = ui.ctx().screen_rect().width();
-        if width < THREE {
-            self.filters_ui(ui);
-        }
         let ready = self.scanned || !self.devices.is_empty();
-        let panel_width = ui.available_width();
-        let wide = panel_width >= 855.;
-        ui.horizontal(|ui| {
-            ui.heading("Equipamentos");
-            ui.add_space(4.);
-            for (map, label) in [(false, "Lista"), (true, "Mapa de IPs")] {
-                let active = self.map_view == map;
-                let button = egui::Button::new(RichText::new(label).strong().color(if active {
-                    Color32::WHITE
+        if width < THREE {
+            if ready && self.connection().usable() {
+                let scope = if self.custom_range {
+                    "Faixa IPv4"
                 } else {
-                    INK
-                }))
-                .fill(if active { DARK_GREEN } else { Color32::WHITE })
-                .stroke((1., if active { DARK_GREEN } else { BORDER }))
-                .corner_radius(6);
-                if ui
-                    .add_sized([if map { 98. } else { 62. }, 32.], button)
-                    .clicked()
-                {
-                    self.map_view = map;
-                }
+                    "Rede local"
+                };
+                egui::CollapsingHeader::new(format!(
+                    "Editar busca  ·  {scope}  ·  {}",
+                    self.connection().ip
+                ))
+                .id_salt("discovery-options")
+                .show(ui, |ui| self.filters_ui(ui));
+            } else {
+                self.filters_ui(ui);
             }
-            if ready && panel_width >= 405. && ui.button("Mosaico 2×2").clicked() {
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.heading("Equipamentos");
+            if ready {
+                caption(ui, &format!("{} encontrados", self.devices.len()));
+            }
+            if ready && ui.button("Mosaico 2×2").clicked() {
                 self.open_mosaic();
             }
-            if wide && ready {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(396., 34.),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| self.search_ui(ui),
-                    );
-                });
-            }
         });
-        if ready && panel_width < 405. && ui.button("Abrir mosaico 2×2").clicked() {
-            self.open_mosaic();
-        }
         self.saved_devices(ui);
         if !ready {
             card(ui, |ui| {
@@ -386,20 +453,69 @@ impl App {
             });
             return;
         }
-        if !wide {
-            self.search_ui(ui);
-        }
+        self.search_ui(ui);
         self.organization_filters(ui);
         use device_list::StatusFilter::*;
         ui.horizontal_wrapped(|ui| {
-            for (mode, text) in [
-                (All, "Todos"),
+            ui.spacing_mut().item_spacing.x = 5.;
+            ui.selectable_value(&mut self.map_view, false, "Lista");
+            ui.selectable_value(&mut self.map_view, true, "Mapa de IPs");
+            ui.separator();
+            let options = [
+                (All, "Todos os estados"),
                 (Changed, "Mudanças"),
                 (Conflict, "Conflitos"),
                 (Cache, "Cache ARP"),
                 (Pending, "Sem confirmação"),
-            ] {
-                ui.selectable_value(&mut self.list.status, mode, text);
+            ];
+            let current = options
+                .iter()
+                .find(|(s, _)| *s == self.list.status)
+                .unwrap()
+                .1;
+            egui::ComboBox::from_id_salt("state-filter")
+                .selected_text(current)
+                .width(158.)
+                .show_ui(ui, |ui| {
+                    for (state, label) in options {
+                        ui.selectable_value(&mut self.list.status, state, label);
+                    }
+                });
+            if !self.map_view && self.list.status != Pending {
+                let name = match self.list.sort {
+                    SortBy::Ip => "IP",
+                    SortBy::Model => "Modelo",
+                    SortBy::Mac => "MAC",
+                };
+                let direction = if self.list.descending {
+                    "decrescente"
+                } else {
+                    "crescente"
+                };
+                egui::ComboBox::from_id_salt("order")
+                    .width(180.)
+                    .selected_text(format!("{name} · {direction}"))
+                    .show_ui(ui, |ui| {
+                        for (key, label) in [
+                            (SortBy::Ip, "IP"),
+                            (SortBy::Model, "Modelo"),
+                            (SortBy::Mac, "MAC"),
+                        ] {
+                            for (descending, order) in [(false, "crescente"), (true, "decrescente")]
+                            {
+                                if ui
+                                    .selectable_label(
+                                        self.list.sort == key && self.list.descending == descending,
+                                        format!("{label} · {order}"),
+                                    )
+                                    .clicked()
+                                {
+                                    self.list.sort = key;
+                                    self.list.descending = descending;
+                                }
+                            }
+                        }
+                    });
             }
         });
         if self.list.status == Pending {
@@ -413,16 +529,17 @@ impl App {
         }
         let rows = self.list.rows(&self.devices);
         self.inventory_bar(ui, &rows);
-        if !self.map_view {
-            caption(
-                ui,
-                &format!("{} de {} dispositivos", rows.len(), self.devices.len()),
-            );
-        }
         let before = self.chosen;
         let anchor = ui.cursor().min;
-        if width < TWO && self.chosen.is_some() {
-            card(ui, |ui| self.summary_ui(ui));
+        if width < TWO {
+            if let Some(i) = self.chosen {
+                egui::CollapsingHeader::new(format!(
+                    "Ações do dispositivo  ·  {}",
+                    self.devices[i].ip
+                ))
+                .id_salt("selected-actions")
+                .show(ui, |ui| self.summary_ui(ui));
+            }
         }
         if self.map_view {
             card(ui, |ui| self.map_ui(ui, &rows));
@@ -432,27 +549,6 @@ impl App {
                 "Nenhum equipamento encontrado. Você pode informar o IP em Configuração.",
             );
         } else {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Ordenar por");
-                for (key, name) in [
-                    (SortBy::Ip, "IP"),
-                    (SortBy::Model, "Modelo"),
-                    (SortBy::Mac, "MAC"),
-                ] {
-                    ui.selectable_value(&mut self.list.sort, key, name);
-                }
-                if ui
-                    .button(if self.list.descending {
-                        "Decrescente"
-                    } else {
-                        "Crescente"
-                    })
-                    .clicked()
-                {
-                    self.list.descending = !self.list.descending;
-                }
-            });
-            let rows = self.list.rows(&self.devices);
             self.rows_ui(ui, &rows);
         }
         if width < TWO && before != self.chosen {
@@ -809,6 +905,11 @@ mod tests {
         assert_eq!(app.chosen, Some(1));
         assert!(app.page == Page::Discovery);
         let ctx = egui::Context::default();
+        navigation::style(&ctx);
+        app.confirm = true;
+        app.navigate(Page::Maintenance);
+        assert!(app.page == Page::Discovery);
+        app.confirm = false;
         app.show_info(1);
         for size in [egui::vec2(525., 430.), egui::vec2(1920., 1080.)] {
             let mut rect = egui::Rect::NOTHING;
@@ -831,7 +932,7 @@ mod tests {
         app.details = None;
         app.inventory
             .observe(&mut app.devices, None, "2026-12-16 12:00");
-        for w in [525., 830., 1080., 1150., 1920.] {
+        for w in [525., 830., 1080., 1150., 1160., 1920.] {
             for (page, map) in [
                 (Page::Discovery, false),
                 (Page::Discovery, true),
@@ -856,6 +957,7 @@ mod tests {
                         ..Default::default()
                     },
                     |ctx| {
+                        app.navigation(ctx);
                         app.workspace_panels(ctx);
                         egui::CentralPanel::default().show(ctx, |ui| {
                             if !matches!(

@@ -291,11 +291,18 @@ impl App {
         }
         self.review.evidence(ui, d);
         let mut action = self.maintenance.action;
-        ui.horizontal_wrapped(|ui| {
-            for (i, label) in LABELS.iter().enumerate() {
-                ui.selectable_value(&mut action, i, *label);
-            }
-        });
+        caption(ui, "Operação");
+        egui::ComboBox::from_id_salt("maintenance-action")
+            .width(ui.available_width().min(360.))
+            .selected_text(LABELS[action])
+            .show_ui(ui, |ui| {
+                for (i, label) in LABELS.iter().enumerate() {
+                    if i == 3 {
+                        ui.separator();
+                    }
+                    ui.selectable_value(&mut action, i, *label);
+                }
+            });
         if action != self.maintenance.action {
             self.maintenance = Form {
                 action,
