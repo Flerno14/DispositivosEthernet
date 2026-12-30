@@ -28,6 +28,16 @@ internal static class Regression {
         var link=new Cable{IP=System.Net.IPAddress.Parse("10.0.0.1"),Mask=System.Net.IPAddress.Parse("255.255.255.0")};
         var vendor=ParseReply("MAC","");
         var cache=Sample(mac,"Cache ARP");cache.IP="10.0.0.11";
+        var stale=Sample(mac,"Cache ARP");stale.IP="192.168.243.108";
+        var factory=Sample(mac,"Cache ARP");factory.IP="192.168.1.108";
+        int attempts=0;
+        var ambiguous=Net.FinishDiscovery(new DiscoveryResult(),new Device[0],new DiscoveryResult(),()=>new[]{stale,factory},()=>{attempts++;return new DiscoveryResult();});
+        Check(attempts==1 && ambiguous.Devices.Count==2 && ambiguous.Devices.All(d=>d.Info["arp_candidates"]=="192.168.1.108, 192.168.243.108"),"group ARP without assigning IP");
+        var direct=Sample(mac,sdkName);direct.IP=factory.IP;direct.Info["serial"]="S1";direct.Info["initialization"]="new";
+        var answer=new DiscoveryResult();answer.Devices.Add(direct);
+        var recovered=Net.FinishDiscovery(new DiscoveryResult(),new Device[0],new DiscoveryResult(),()=>new[]{stale,factory},()=>answer);
+        Check(recovered.Devices.Single().IP==factory.IP && recovered.Devices.Single().Info["initialization"]=="new","confirmed factory IP");
+        Check(!Net.CacheAliases(new[]{direct,stale}).Any(),"never group live identities");
         var peers=new[]{vendor,Sample("","ONVIF"),cache,new Device{IP="10.0.0.1",Source="DHDiscover"},new Device{IP="10.0.1.9",Source="ONVIF"},new Device{IP="10.0.0.255",Source="ONVIF"}};
         Check(Net.LocalResponders(link,peers).SequenceEqual(new[]{"10.0.0.10"}),"only unique local responders");
         var sdk=new DiscoveryResult();sdk.Devices.Add(Sample(mac,sdkName));

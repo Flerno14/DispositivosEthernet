@@ -184,14 +184,32 @@ public static class Net {
   }
   return addresses;
  }
+ internal static IEnumerable<IGrouping<string,Device>> CacheAliases(IEnumerable<Device> devices){
+  return devices.GroupBy(d=>MacVerification.Normalize(d.MAC))
+   .Where(g=>g.Key!="" && g.All(d=>d.Source=="Cache ARP" && !d.Info.ContainsKey("conflict")) &&
+          g.Select(d=>d.IP).Distinct().Skip(1).Any());
+ }
  internal static DiscoveryResult FinishDiscovery(DiscoveryResult result,IEnumerable<Device> replies,
-     DiscoveryResult sdk,Func<IEnumerable<Device>> readArp){
+     DiscoveryResult sdk,Func<IEnumerable<Device>> readArp,Func<DiscoveryResult> retryLocal=null){
   result.Warnings.AddRange(sdk.Warnings);
   var observations=new List<Device>(sdk.Devices);
   observations.AddRange(replies);
   try{observations.AddRange(readArp());}
   catch(Exception e){result.Warnings.Add("Cache ARP: "+e.Message);}
+  if(retryLocal!=null){
+   var missing=new HashSet<string>(CacheAliases(observations).Select(g=>g.Key));
+   if(missing.Count!=0){
+    // Repeat broadcast only; never use a stale ARP address as a target.
+    var retry=retryLocal();
+    result.Warnings.AddRange(retry.Warnings);
+    observations.AddRange(retry.Devices.Where(d=>missing.Contains(MacVerification.Normalize(d.MAC))));
+   }
+  }
   result.Consolidate(observations);
+  foreach(var group in CacheAliases(result.Devices)){
+   var ips=String.Join(", ",group.Select(d=>d.IP).Distinct().OrderBy(ip=>ip));
+   foreach(var d in group)d.Info["arp_candidates"]=ips;
+  }
   return result;
  }
  internal static DiscoveryResult LocalReplies(Cable link){
@@ -222,7 +240,7 @@ public static class Net {
   if(report!=null)report("sdk",0,0);
   var sdk=SearchSdk(link,addresses.Take(1024).ToList(),true);
   if(report!=null)report("merge",0,0);
-  return FinishDiscovery(result,devices,sdk,()=>ReadArp(link.IP));
+  return FinishDiscovery(result,devices,sdk,()=>ReadArp(link.IP),()=>SearchSdk(link,new List<string>(),true));
  }
  public static IPAddress V4(string s){
   IPAddress ip;

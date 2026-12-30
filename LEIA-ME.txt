@@ -1,6 +1,9 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.15.3 • Windows
+Versão 6.15.4 • Windows
+
+Descoberta após restauração de fábrica
+Quando há vários IPs apenas em cache para o mesmo MAC, a busca local repete uma vez a descoberta por broadcast do SDK. A lista agrupa os IPs sem escolher um destino. Mapa e CSV preservam os registros individuais. Favoritos mostram o último IP salvo separadamente até a confirmação.
 
 Interface gráfica e Área de Trabalho Remota
 Abra o executável normalmente. Em RDP a ordem é DirectX 12 com GPU, DirectX 12 por software (WARP) e OpenGL. Na sessão local, o aplicativo tenta OpenGL primeiro e depois os dois modos DirectX.

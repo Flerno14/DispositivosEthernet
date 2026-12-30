@@ -319,8 +319,27 @@ impl App {
         if dense {
             ui.spacing_mut().item_spacing.y = 2.;
         }
+        let mut grouped = std::collections::HashSet::new();
         for &i in rows {
             let d = &self.devices[i];
+            let candidates = d.detail("arp_candidates");
+            if !candidates.is_empty() && d.source == "Cache ARP" && d.blocked() {
+                if !grouped.insert(d.mac.clone()) {
+                    continue;
+                }
+                card(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if self.list.favorites.contains(d) {
+                            self.list.favorites.button(ui, d);
+                        }
+                        ui.monospace(&d.mac);
+                        ui.colored_label(Color32::DARK_RED, "IP não confirmado");
+                        ui.label(format!("Cache ARP · {candidates}"));
+                    });
+                    caption(ui,"Sem resposta da câmera. Atualize a busca para confirmar o IP e o estado de inicialização.");
+                });
+                continue;
+            }
             let selected = self.chosen == Some(i);
             let mut choose = false;
             let mut info = false;
@@ -542,9 +561,13 @@ impl App {
                 ui.heading("Equipamentos");
                 if !pending {
                     ui.label(
-                        RichText::new(format!("{} de {}", rows.len(), self.devices.len()))
-                            .color(DARK_GREEN)
-                            .strong(),
+                        RichText::new(format!(
+                            "{} de {} registros",
+                            rows.len(),
+                            self.devices.len()
+                        ))
+                        .color(DARK_GREEN)
+                        .strong(),
                     )
                     .on_hover_text(format!("Última busca · {}", self.activity.refreshed));
                 }

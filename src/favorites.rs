@@ -146,7 +146,11 @@ impl Favorites {
         }
         let mut dirty = false;
         for d in devices {
-            if d.conflict() || !d.detail("inventory_issue").is_empty() || d.source == "Cache ARP" {
+            if d.conflict()
+                || !d.detail("inventory_issue").is_empty()
+                || matches!(d.source.as_str(), "Cache ARP" | "Resposta ICMP")
+                || d.detail("mac_origins") == "Cache ARP"
+            {
                 continue;
             }
             let Some(k) = key(d) else {
@@ -265,6 +269,25 @@ mod tests {
         }
     }
     #[test]
+    fn stale_addresses_never_move_saved_ip() {
+        let mac = "02-AA-BB-CC-DD-01";
+        let mut f = Favorites::default();
+        f.toggle(&device("10.0.0.108", mac));
+        let mut a = device("192.168.1.108", mac);
+        let mut b = device("192.168.243.108", mac);
+        a.source = "Cache ARP".into();
+        b.source = "Cache ARP".into();
+        f.refresh(&[a, b]);
+        assert_eq!(f.entries[mac].ip, "10.0.0.108");
+        let mut weak = device("192.168.1.108", mac);
+        weak.source = "ONVIF".into();
+        weak.info.insert("mac_origins".into(), "Cache ARP".into());
+        f.refresh(&[weak]);
+        assert_eq!(f.entries[mac].ip, "10.0.0.108");
+        f.refresh(&[device("192.168.1.108", mac)]);
+        assert_eq!(f.entries[mac].ip, "192.168.1.108");
+    }
+    #[test]
     fn local_and_range_share_favorite_identity() {
         let mut fav = Favorites::default();
         let mut local = device("192.0.2.10", "");
@@ -353,28 +376,62 @@ impl App {
             .show(ui, |ui| {
                 caption(
                     ui,
-                    "Último IP conhecido. Faça uma busca para atualizar a disponibilidade.",
+                    "O IP salvo só muda quando a busca confirma a identidade do equipamento.",
                 );
                 for (mac, item) in &fav.entries {
+                    let matches = self
+                        .devices
+                        .iter()
+                        .filter(|d| key(d).as_ref() == Some(mac))
+                        .collect::<Vec<_>>();
                     let current = self.devices.iter().position(|d| {
                         key(d).as_ref() == Some(mac)
+                            && !matches!(d.source.as_str(), "Cache ARP" | "Resposta ICMP")
+                            && d.detail("mac_origins") != "Cache ARP"
                             && d.detail("inventory_issue").is_empty()
                             && !d.conflict()
                     });
                     ui.separator();
                     ui.horizontal_wrapped(|ui| {
+                        if self.scanned && current.is_none() {
+                            caption(ui, "Último IP salvo");
+                        }
                         ui.strong(&item.ip);
                         if let Some(alias) = self.inventory.alias(mac) {
                             ui.strong(alias);
                         }
                         ui.label(&item.model);
                         ui.monospace(mac);
-                        if ui.button("Copiar IP").clicked() {
+                        if ui
+                            .button(if current.is_none() {
+                                "Copiar IP salvo"
+                            } else {
+                                "Copiar IP"
+                            })
+                            .clicked()
+                        {
                             ui.ctx().copy_text(item.ip.clone());
                         }
                         if let Some(i) = current {
                             if ui.button("Localizar").clicked() {
                                 select = Some(i);
+                            }
+                        } else if let Some(d) = matches.first() {
+                            if !d.detail("arp_candidates").is_empty() {
+                                ui.colored_label(
+                                    Color32::DARK_RED,
+                                    format!(
+                                        "IP não confirmado · Cache ARP ({})",
+                                        d.detail("arp_candidates")
+                                    ),
+                                );
+                            } else if matches.len() == 1 && !d.blocked() {
+                                caption(
+                                    ui,
+                                    &format!("IP não confirmado · {} ({})", d.ip, d.source),
+                                );
+                            } else {
+                                caption(ui, "Identidade não confirmada");
                             }
                         } else if self.scanned {
                             caption(ui, "Fora dos resultados");

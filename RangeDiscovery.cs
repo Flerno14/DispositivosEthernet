@@ -130,7 +130,8 @@ internal static class RangeDiscovery {
         }
         if(report!=null)report("merge",0,0);
         return Net.FinishDiscovery(result,observations,sdk,
-            ()=>Net.ReadArp(link.IP).Where(entry=>includeLocal||targets.Contains(Number(IPAddress.Parse(entry.IP)))));
+            ()=>Net.ReadArp(link.IP).Where(entry=>includeLocal||targets.Contains(Number(IPAddress.Parse(entry.IP)))),
+            includeLocal ? new Func<DiscoveryResult>(()=>Net.SearchSdk(link,new List<string>(),true)) : null);
     }
 }
 
