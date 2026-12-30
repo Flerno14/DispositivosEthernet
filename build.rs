@@ -82,7 +82,42 @@ fn main() {
     }
     ico.extend(images);
     fs::write(out.join("ethernet.ico"), ico).unwrap();
-    fs::write(out.join("icon.rc"), "1 ICON \"ethernet.ico\"\n").unwrap();
+    let version = env!("CARGO_PKG_VERSION");
+    let numbers = version.replace('.', ",");
+    let arch = if env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "x86" {
+        "x86"
+    } else {
+        "x64"
+    };
+    let resources = format!(
+        r#"1 ICON "ethernet.ico"
+1 VERSIONINFO
+FILEVERSION {numbers},0
+PRODUCTVERSION {numbers},0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0
+FILEOS 0x40004L
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041604B0"
+    BEGIN
+      VALUE "ProductName", "Dispositivos Ethernet\0"
+      VALUE "FileDescription", "Dispositivos Ethernet {arch}\0"
+      VALUE "FileVersion", "{version}\0"
+      VALUE "ProductVersion", "{version}\0"
+      VALUE "OriginalFilename", "DispositivosEthernet-{version}-{arch}.exe\0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0416, 1200
+  END
+END
+"#
+    );
+    fs::write(out.join("icon.rc"), resources).unwrap();
     let msvc = env::var("CARGO_CFG_TARGET_ENV").unwrap() == "msvc";
     let format = if env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "x86" {
         "pe-i386"

@@ -1,6 +1,6 @@
-param([string]$Version='6.2.0-rc.3',[ValidateSet('x64','x86')][string[]]$Arch=@('x64','x86'))
+param([string]$Version='6.2.0',[ValidateSet('x64','x86')][string[]]$Arch=@('x64','x86'))
 $ErrorActionPreference='Stop'
-if ($Version -notmatch '^\d+\.\d+\.\d+-rc\.\d+$') {throw 'Versão inválida.'}
+if ($Version -notmatch '^\d+\.\d+\.\d+$') {throw 'Versão inválida.'}
 $old=$env:LOCALAPPDATA
 try {
     foreach($a in $Arch){

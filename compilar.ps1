@@ -19,12 +19,12 @@ try {
     $metadata = cargo metadata --format-version 1 --no-deps --locked
     if ($LASTEXITCODE -ne 0) { throw 'Falha ao consultar a versão.' }
     $version = (($metadata | ConvertFrom-Json).packages | Where-Object name -eq 'ethernet').version
-    if ($version -notmatch '^\d+\.\d+\.\d+-rc\.\d+$') { throw 'Versão inválida.' }
+    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Versão inválida.' }
     $package = New-Item -ItemType Directory -Path pacote -Force
     $compiler = Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $sources = @('Engine.cs', 'CameraInit.cs', 'Network.cs', 'RangeDiscovery.cs', 'VendorDiscovery.cs', 'DeviceInterface.cs', 'WebCamera.cs', 'WebSystem.cs', 'Maintenance.cs', 'MacVerification.cs', 'Gateway.cs', 'CameraSystem.cs', 'Video.cs')
     $common = @('/nologo','/codepage:65001','/nowarn:0649','/r:System.Windows.Forms.dll','/r:System.Web.Extensions.dll')
-    & $compiler @common /target:library /platform:anycpu /out:Rede.dll @sources
+    & $compiler @common /target:library /optimize+ /platform:anycpu /out:Rede.dll @sources
     if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar o componente de rede.' }
     function Compress-Decoder([string]$arch) {
     if ($arch -eq 'x86') {
@@ -55,10 +55,10 @@ try {
         $env:NETSDK_FILE=if($arch -eq 'x64') {Join-Path $env:LOCALAPPDATA 'DispositivosEthernet\NetSDK\Win64-92777\dhnetsdk.dll'} else {Join-Path ${env:ProgramFiles(x86)} 'IP Utility\dhnetsdk.dll'}
         $expected=if($arch -eq 'x64'){'E5463ED074E8094C2E6A5F2D048E005CE3FF505B3432A746EE645FE556DD3A6E'}else{'5875E81E9ED250AE50E31DF06B50855607C6BBDF99F51E8C343C53B90677AB80'}
         if((Get-FileHash -LiteralPath $env:NETSDK_FILE).Hash -ne $expected){throw "SDK de origem inválido para $arch"}
-        cargo build --target $target --locked
+        cargo build --release --target $target --locked
         if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar $arch." }
         $destRoot=if($env:CARGO_TARGET_DIR){$env:CARGO_TARGET_DIR}else{'target'}
-        Copy-Item -LiteralPath "$destRoot\$target\debug\ethernet.exe" -Destination $exe
+        Copy-Item -LiteralPath "$destRoot\$target\release\ethernet.exe" -Destination $exe
         Set-ReleaseSignature $exe
     }
     Compress-Archive -Path src,tests,*.cs,Cargo.toml,Cargo.lock,compilar.ps1,versao.ps1,Preparar-RTSP.ps1,Obter-FFmpeg-x86.ps1,Preparar-NetSDK64.ps1,FFmpeg-x86-LICENSE.txt,build.rs,LEIA-ME.txt -DestinationPath (Join-Path $package.FullName "Codigo-fonte-$version.zip") -Force
