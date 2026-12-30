@@ -165,6 +165,7 @@ struct App {
     scanned_range: Option<(u32, u32)>,
     list: DeviceList,
     maintenance: maintenance::Form,
+    restart_login: Option<(String, String)>,
     restart: Option<restart::Watch>,
     conflict_view: Option<String>,
     details: Option<usize>,
@@ -237,6 +238,7 @@ impl App {
             scanned_range: None,
             list: Default::default(),
             maintenance: Default::default(),
+            restart_login: None,
             restart: None,
             conflict_view: None,
             details: None,
@@ -741,6 +743,15 @@ impl App {
             self.last_poll = Instant::now();
             return;
         }
+        if op == "reboot" {
+            // The confirmation dialog clears its inputs before the asynchronous reply.
+            self.restart_login = self.maintenance.web().then(|| {
+                (
+                    std::mem::take(&mut self.maintenance.user),
+                    std::mem::take(&mut self.maintenance.password),
+                )
+            });
+        }
         self.busy = op.into();
         self.error = false;
         self.status = match op {
@@ -784,9 +795,14 @@ impl App {
         } else {
             self.busy.clear();
         }
+        let mut login = if op == "reboot" {
+            self.restart_login.take()
+        } else {
+            None
+        };
         let data = reply.result.map_err(|e| {
             if op == "reboot" && !e.before_send {
-                self.watch_restart(self.maintenance.serial.clone());
+                self.watch_restart(self.maintenance.serial.clone(), login.take());
                 self.maintenance = Default::default();
             }
             if matches!(op, "backup_review" | "camera_backup") {
@@ -1175,7 +1191,7 @@ impl App {
                     }
                 }
                 if op == "reboot" && data["message"].is_string() {
-                    self.watch_restart(self.maintenance.serial.clone());
+                    self.watch_restart(self.maintenance.serial.clone(), login.take());
                 }
                 self.maintenance = Default::default();
                 self.status = data["message"]

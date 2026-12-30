@@ -367,6 +367,79 @@ mod tests {
         }
     }
     #[test]
+    fn reboot_confirmation_passes_login_only_to_media() {
+        for outcome in [
+            "ok",
+            "uncertain",
+            "rejected",
+            "malformed",
+            "onvif",
+            "disconnect",
+        ] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut a = App::with_bridge(Bridge {
+                tx,
+                rx: std::sync::mpsc::channel().1,
+            });
+            a.devices=serde_json::from_value(json!([{"ip":"192.0.2.3","mac":"02-00-00-00-00-03","source":"SDK","onvif":"http://192.0.2.3/onvif","web":"http://192.0.2.3","info":{"serial":"S"},"model":"M","outside":false}])).unwrap();
+            a.select_device(0);
+            a.maintenance = Form::selected(4);
+            a.maintenance.review = true;
+            a.maintenance.onvif = outcome == "onvif";
+            a.maintenance.serial = "S".into();
+            a.maintenance.user = " tester ".into();
+            a.maintenance.password = " mock secret ".into();
+            if outcome == "disconnect" {
+                drop(rx);
+                a.confirm_maintenance(4);
+                assert!(a.restart_login.is_none() && a.maintenance.password.is_empty());
+                continue;
+            }
+            a.confirm_maintenance(4);
+            let req = rx.try_recv().unwrap();
+            assert_eq!(req["op"], "reboot");
+            assert!(a.maintenance.password.is_empty());
+            assert_eq!(a.restart_login.is_some(), outcome != "onvif");
+            let result = match outcome {
+                "rejected" => Err(bridge::Failure::rejected("test".into())),
+                "uncertain" => Err(bridge::Failure::from(String::from("test"))),
+                "malformed" => Ok(json!({})),
+                _ => Ok(json!({"message":"ok"})),
+            };
+            let answer = a.accept_reply(Reply {
+                op: "reboot".into(),
+                result,
+            });
+            assert!(a.restart_login.is_none());
+            if matches!(outcome, "rejected" | "malformed") {
+                assert!(answer.is_err() && a.restart.is_none());
+                continue;
+            }
+            a.simulate_stable_return();
+            let probe = rx.try_recv().unwrap();
+            assert_eq!(probe["op"], "return_status");
+            assert!(probe.get("password").is_none() && probe.get("user").is_none());
+            a.restart_reply(Reply {
+                op: "return_status".into(),
+                result: Ok(
+                    json!({"ip":"192.0.2.3","online":true,"rtsp":true,"sdk":true,"identity":true}),
+                ),
+            });
+            if outcome != "onvif" {
+                let media = rx.try_recv().unwrap();
+                assert_eq!(media["op"], "media_check");
+                assert_eq!(media["user"], "tester");
+                assert_eq!(media["password"], " mock secret ");
+                a.restart_reply(Reply {
+                    op: "media_check".into(),
+                    result: Ok(json!({"ip":"192.0.2.3","live":30,"playback":30,"card":"growing","until":"2026-12-22 12:55:01"})),
+                });
+                assert!(!a.error);
+            }
+            assert!(a.restart.is_none() && rx.try_recv().is_err());
+        }
+    }
+    #[test]
     fn backup_requires_explicit_review_and_identity() {
         for method in ["CGI", "SDK", "ONVIF"] {
             check_backup_review(method);
@@ -537,6 +610,13 @@ mod tests {
 }
 
 impl App {
+    fn confirm_maintenance(&mut self, action: usize) {
+        self.maintenance.review = false;
+        self.request(OPS[action]);
+        self.maintenance.password.clear();
+        self.maintenance.repeat.clear();
+    }
+
     pub(super) fn maintenance_shortcuts(&mut self, ui: &mut egui::Ui) {
         if self.chosen.is_none() {
             return;
@@ -886,10 +966,7 @@ impl App {
                 },
                 allowed,
             ) {
-                self.maintenance.review = false;
-                self.request(OPS[action]);
-                self.maintenance.password.clear();
-                self.maintenance.repeat.clear();
+                self.confirm_maintenance(action);
             }
             return;
         }

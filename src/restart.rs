@@ -213,7 +213,7 @@ pub(super) struct Watch {
     recovery: Recovery,
 }
 impl App {
-    pub(super) fn watch_restart(&mut self, serial: String) {
+    pub(super) fn watch_restart(&mut self, serial: String, login: Option<(String, String)>) {
         let Some(d) = self.chosen.and_then(|i| self.devices.get(i)) else {
             return;
         };
@@ -224,12 +224,7 @@ impl App {
         probe["adapter"] = json!(link.id);
         probe["local"] = json!(link.ip);
         self.restart = Some(Watch {
-            login: self.maintenance.web().then(|| {
-                (
-                    std::mem::take(&mut self.maintenance.user),
-                    std::mem::take(&mut self.maintenance.password),
-                )
-            }),
+            login,
             media_pending: false,
             probe,
             serial,
@@ -262,6 +257,14 @@ impl App {
             &w.serial,
             !ok || w.recovery.repeated(),
         );
+    }
+    #[cfg(test)]
+    pub(super) fn simulate_stable_return(&mut self) {
+        let w = self.restart.as_mut().unwrap();
+        w.recovery.offline = true;
+        w.recovery.stable = Some(Instant::now() - Duration::from_secs(STABLE + 1));
+        w.next = Instant::now();
+        self.poll_restart();
     }
     pub(super) fn poll_restart(&mut self) {
         let Some(w) = self.restart.as_mut() else {
