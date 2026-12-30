@@ -1,5 +1,15 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
+Versão 6.9.0 • Windows
+
+Novidades da 6.9.0
+• Mosaico 2×2 → Mosaicos salvos. Com câmeras nos quadros, dê um nome ao conjunto e salve. Para abrir outro conjunto, use Parar todas. A lista pertence ao perfil de busca atual.
+• A reabertura consulta todos os resultados da última busca, inclusive os que estiverem fora dos filtros. O MAC deve ser único e a série, quando salva, deve coincidir. Repita a busca após trocar um IP. Confira os quadros antes de iniciar cada vídeo.
+• O arquivo local contém nome, posições, MAC, série e opções de vídeo. Não inclua senhas no nome. Usuários, senhas, IPs e caminhos personalizados não fazem parte dos dados de conexão salvos. Para salvar um conjunto, prefira os perfis padrão.
+• Detalhes abre o diagnóstico por câmera, com protocolo, canal, perfil e, quando disponíveis, codec, resolução exibida, taxa de quadros e tempo até a primeira imagem. Use Tab e Enter para abrir, selecione o texto ou copie a mensagem. Escape volta ao vídeo.
+• Manutenção indica os protocolos no menu e os requisitos para restauração e firmware. O painel web continua como padrão nas operações compatíveis.
+• Na ficha, o resumo de dados ausentes identifica a versão e a data do firmware.
+
 Versão 6.8.0 • Windows
 
 Novidades da 6.8.0
@@ -193,3 +203,4 @@ A busca por faixa consulta o SDK incorporado da arquitetura em uso. A consulta u
 Em Descoberta, pesquise na lista por parte do IP, MAC ou modelo. Use Ordenar por e selecione Crescente ou Decrescente. Limpar volta a mostrar todos os equipamentos da última busca.
 
 Na busca por faixa, digite o IP inicial para sugerir os três primeiros octetos no IP final. Complete o último octeto e pressione Enter para buscar. O IP final também pode ser editado por inteiro.
+

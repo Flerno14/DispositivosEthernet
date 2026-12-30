@@ -2010,7 +2010,11 @@ fn missing_details(d: &Device) -> Vec<&'static str> {
                     | "date"
             ) && d.detail(key).trim().is_empty()
         })
-        .map(|(_, label)| label)
+        .map(|(key, label)| match key {
+            "firmware" => "Versão do firmware",
+            "date" => "Data do firmware",
+            _ => label,
+        })
         .collect()
 }
 fn different_serial(a: &str, b: &str) -> bool {

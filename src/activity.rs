@@ -818,7 +818,11 @@ mod tests {
         let mut d = device(1, 11);
         d.info.clear();
         let absent = missing_details(&d);
-        assert!(absent.contains(&"Versão") && absent.contains(&"Número de série"));
+        assert!(absent.contains(&"Versão do firmware") && absent.contains(&"Número de série"));
+        assert!(absent.contains(&"Data do firmware"));
+        assert!(!absent.contains(&"Versão") && !absent.contains(&"Data da versão"));
+        d.info.insert("date".into(), "2026-01-01".into());
+        assert!(!missing_details(&d).contains(&"Data do firmware"));
         assert!(!absent.contains(&"Origem") && !absent.contains(&"MAC"));
         d.info.insert("serial".into(), "ABC".into());
         assert!(!missing_details(&d).contains(&"Número de série"));

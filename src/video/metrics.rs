@@ -133,6 +133,9 @@ impl Preview {
         {
             return "Sem quadros novos · imagem congelada".into();
         }
+        self.measurements()
+    }
+    pub(super) fn measurements(&self) -> String {
         if let Some(first) = self.stats.first {
             let [w, h] = self.texture.as_ref().map(|t| t.size()).unwrap_or([0, 0]);
             format!(

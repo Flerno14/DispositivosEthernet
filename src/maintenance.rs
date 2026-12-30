@@ -189,7 +189,7 @@ fn operation_menu(ui: &mut egui::Ui, init: &str) -> Option<usize> {
     if !short {
         caption(
             ui,
-            "Escolha uma operação. Você poderá conferir os dados antes de confirmar.",
+            "Para restaurar ou atualizar, confirme o suporte ONVIF do modelo e use um arquivo compatível com a revisão de hardware.",
         );
     }
     for (title, actions) in [
@@ -206,10 +206,12 @@ fn operation_menu(ui: &mut egui::Ui, init: &str) -> Option<usize> {
                 } else {
                     LABELS[action]
                 };
-                let name = if matches!(action, 1 | 2) {
-                    format!("{name} · ONVIF")
-                } else {
-                    name.to_string()
+                let name = match action {
+                    0 if !ready => format!("{name} · SDK"),
+                    1 | 2 => format!("{name} · ONVIF"),
+                    3 | 4 => format!("{name} · CGI ou ONVIF"),
+                    5 => format!("{name} · CGI"),
+                    _ => name.to_string(),
                 };
                 col.add_enabled_ui(!ready, |ui| {
                     let b = egui::Button::new(name).min_size(egui::vec2(
@@ -656,7 +658,11 @@ impl App {
                 } else if web {
                     "Use a conta do painel web com permissão de manutenção. A disponibilidade depende do modelo e firmware."
                 } else {
-                    "Use uma conta ONVIF com permissão de manutenção."
+                    if form.needs_file() {
+                        "Confirme se o modelo aceita esta operação via ONVIF. Use uma conta autorizada e arquivo compatível com o modelo e a revisão de hardware."
+                    } else {
+                        "Use uma conta ONVIF com permissão de manutenção."
+                    }
                 },
             );
             self.vault.fill(

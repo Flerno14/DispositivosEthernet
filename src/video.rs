@@ -1,4 +1,5 @@
 use super::*;
+mod layouts;
 mod metrics;
 mod mosaic;
 pub(super) mod rtsp;
@@ -230,6 +231,9 @@ impl Stream {
 pub(super) struct Preview {
     small: bool,
     preferences_open: bool,
+    details_open: bool,
+    waiting: bool,
+    last_metrics: String,
     stats: metrics::Stats,
     device: Device,
     user: String,
@@ -250,6 +254,9 @@ impl Preview {
             device,
             small: false,
             preferences_open: false,
+            details_open: false,
+            waiting: false,
+            last_metrics: String::new(),
             stats: Default::default(),
             user: String::new(),
             password: String::new(),
@@ -264,7 +271,56 @@ impl Preview {
             texture: None,
         }
     }
+    fn diagnostics(&self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(&self.device.ip);
+            ui.monospace(&self.device.mac);
+        });
+        let mode = if self.rtsp {
+            "RTSP"
+        } else {
+            "Painel web · CGI"
+        };
+        let profile = match self.profile {
+            0 => "Principal",
+            1 => "Extra",
+            _ => "Fotos",
+        };
+        if self.rtsp && self.custom {
+            ui.label("RTSP · Caminho personalizado");
+        } else {
+            ui.label(format!("{mode} · Canal {} · {profile}", self.channel));
+        }
+        if self.rtsp {
+            ui.label(format!("Porta RTSP {}", self.port));
+        }
+        if let Some(s) = &self.stream {
+            ui.label(self.metrics());
+            if self.texture.is_some() {
+                ui.label(format!(
+                    "Última imagem há {:.1} s",
+                    s.seen.elapsed().as_secs_f32()
+                ));
+            }
+        } else if !self.last_metrics.is_empty() {
+            ui.label(format!("Última leitura · {}", self.last_metrics));
+        }
+        if !self.notice.is_empty() {
+            ui.separator();
+            ui.add(
+                egui::Label::new(self.notice.as_str())
+                    .wrap()
+                    .selectable(true),
+            );
+            if ui.button("Copiar mensagem").clicked() {
+                ui.ctx().copy_text(self.notice.clone());
+            }
+        }
+    }
     fn stop(&mut self) {
+        if self.texture.is_some() {
+            self.last_metrics = self.measurements();
+        }
         self.stream = None;
         self.texture = None;
         self.password.clear();
@@ -388,6 +444,19 @@ impl App {
             }
             _ => {}
         }
+        if p.details_open {
+            egui::Modal::new(egui::Id::new("video-details")).show(ctx, |ui| {
+                ui.set_width((ctx.screen_rect().width() - 64.).clamp(250., 480.));
+                ui.heading("Detalhes do vídeo");
+                egui::ScrollArea::vertical()
+                    .max_height((ctx.screen_rect().height() - 150.).max(100.))
+                    .show(ui, |ui| p.diagnostics(ui));
+                if ui.button("Voltar").clicked() || escape {
+                    p.details_open = false;
+                }
+            });
+            return;
+        }
         egui::Modal::new(egui::Id::new("video-player")).show(ctx,|ui|{
             let area=ctx.screen_rect();
             let width=(area.width()-66.).min(if p.stream.is_some(){1400.}else{460.}).max(260.);
@@ -408,6 +477,7 @@ impl App {
                     ui.painter().text(rect.center(),egui::Align2::CENTER_CENTER,"Conectando à câmera…",egui::FontId::proportional(17.),Color32::WHITE);
                 }
                 ui.horizontal_wrapped(|ui|{
+                    if ui.button("Detalhes").clicked(){p.details_open=true;}
                     if ui.button("Parar").clicked(){stop=true;}
                     if ui.button("Fechar").clicked(){close=true;}
                     let text=if p.rtsp && p.custom{"RTSP · Caminho personalizado".to_owned()}else{
@@ -420,7 +490,7 @@ impl App {
             }else{
                 let compact=area.height()<540.;
                 let mut submit=false;
-                egui::ScrollArea::vertical().max_height((area.height()-158.).max(140.)).show(ui,|ui|{
+                egui::ScrollArea::vertical().max_height((area.height()-if p.notice.is_empty(){158.}else{196.}).max(140.)).show(ui,|ui|{
                     if compact {ui.spacing_mut().item_spacing.y=4.;}
                     ui.horizontal_wrapped(|ui|{
                         if ui.selectable_value(&mut p.rtsp,false,"Painel web · CGI").changed(){p.notice.clear();}
@@ -474,17 +544,20 @@ impl App {
                     });
 
                 });
-                if !p.notice.is_empty(){ui.add(egui::Label::new(&p.notice).truncate()).on_hover_text(&p.notice);}
+                if !p.notice.is_empty(){ui.horizontal(|ui|{
+                    if ui.button("Detalhes").clicked(){p.details_open=true;}
+                    ui.add(egui::Label::new(&p.notice).truncate());
+                });}
                 ui.allocate_ui_with_layout(egui::vec2(ui.available_width(),36.),egui::Layout::right_to_left(egui::Align::Center),|ui|{
                     ui.spacing_mut().button_padding=egui::vec2(13.,8.);
                     let valid=link.usable()&&!p.user.trim().is_empty()&&!p.password.is_empty() && (!p.rtsp || (rtsp::path(p).is_ok() && rtsp::ready()));
                     if primary(ui,"Iniciar visualização",valid) || (submit && valid){
-                        p.stats.begin();let stream=if p.rtsp{rtsp::start(p,&link,ctx.clone())}else{
+                        p.last_metrics.clear();p.stats.begin();let stream=if p.rtsp{rtsp::start(p,&link,ctx.clone())}else{
                         let req=json!({"op":"video","adapter":link.id,"local":link.ip,"url":p.device.web,"mode":"web","previous":p.device.ip,"user":p.user.trim(),"password":p.password,"channel":p.channel,"stream":p.profile});
                         Stream::start(req,ctx.clone(),p.small)};
                         p.password.clear();
                         match stream{
-                            Ok(s)=>{p.stream=Some(s);p.notice.clear();}
+                            Ok(s)=>{p.waiting=false;p.stream=Some(s);p.notice.clear();}
                             Err(e)=>{p.notice=e;self.activity.record_for("video",p.device.ip.clone(),"Falha",&p.device.mac,p.device.detail("serial"));}
                         }
                     }
@@ -514,7 +587,12 @@ impl App {
         }
         if close {
             if let Some(m) = &mut self.mosaic {
-                m.editing = None;
+                if let Some(i) = m.editing.take() {
+                    if p.waiting {
+                        p.user.clear();
+                        m.tiles[i] = self.preview.take();
+                    }
+                }
             }
             self.preview = None;
         }

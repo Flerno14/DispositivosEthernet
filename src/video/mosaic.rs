@@ -5,8 +5,10 @@ pub(crate) struct Mosaic {
     pub(super) tiles: [Option<Preview>; 4],
     pub(super) editing: Option<usize>,
     search: String,
+    library: layouts::Library,
+    diagnostic: Option<usize>,
 }
-fn eligible(d: &Device) -> bool {
+pub(super) fn eligible(d: &Device) -> bool {
     !d.blocked()
         && d.detail("initialization") != "new"
         && !d.web.is_empty()
@@ -73,8 +75,51 @@ impl App {
         if self.preview.is_some() {
             return;
         }
+        let path = self.profiles.video_path().map(|p| {
+            p.with_file_name(format!(
+                "mosaicos-{}",
+                p.file_name().unwrap().to_string_lossy()
+            ))
+        });
         let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape))
             && !ctx.memory(|mem| mem.any_popup_open());
+        if m.library.open || m.diagnostic.is_some() {
+            egui::Modal::new(egui::Id::new("mosaic-panel")).show(ctx, |ui| {
+                ui.set_width((ctx.screen_rect().width() - 60.).clamp(260., 540.));
+                egui::ScrollArea::vertical()
+                    .id_salt(m.diagnostic)
+                    .auto_shrink([false, false])
+                    .min_scrolled_height(
+                        (ctx.screen_rect().height() - 76.)
+                            .clamp(130., if m.library.open { 330. } else { 246. }),
+                    )
+                    .max_height(
+                        (ctx.screen_rect().height() - 76.)
+                            .clamp(130., if m.library.open { 330. } else { 246. }),
+                    )
+                    .show(ui, |ui| {
+                        if let Some(i) = m.diagnostic {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.heading(format!("Diagnóstico · Quadro {}", i + 1));
+                                if ui.button("Voltar").clicked() || close {
+                                    m.diagnostic = None;
+                                }
+                            });
+                            if let Some(p) = &m.tiles[i] {
+                                p.diagnostics(ui);
+                            }
+                        } else {
+                            m.library
+                                .panel(ui, path.as_deref(), &mut m.tiles, &self.devices);
+                            if close {
+                                m.library.open = false;
+                            }
+                        }
+                    });
+            });
+            ctx.request_repaint_after(Duration::from_millis(300));
+            return;
+        }
         let mut add = None;
         let mut retry = None;
         let mut stop = None;
@@ -94,6 +139,9 @@ impl App {
                     .filter(|p| p.stream.is_some())
                     .count();
                 ui.strong(format!("{active}/4"));
+                if ui.button("Mosaicos salvos").clicked() {
+                    m.library.show(path.as_deref());
+                }
                 all = ui
                     .add_enabled(
                         m.tiles.iter().any(Option::is_some),
@@ -170,6 +218,7 @@ impl App {
                             } else {
                                 let label = match p {
                                     None => "Sem câmera",
+                                    Some(p) if p.waiting => "Pronta para iniciar",
                                     Some(p) if p.stream.is_none() => "Interrompida",
                                     _ => "Conectando…",
                                 };
@@ -188,7 +237,22 @@ impl App {
                                     p.metrics()
                                 };
                                 ui.horizontal(|ui| {
-                                    if p.stream.is_none() && ui.button("Reconectar").clicked() {
+                                    if w < 285. {
+                                        ui.spacing_mut().item_spacing.x = 4.;
+                                    }
+                                    if p.stream.is_none()
+                                        && ui
+                                            .button(if p.waiting {
+                                                "Iniciar"
+                                            } else {
+                                                if w < 285. {
+                                                    "Retomar"
+                                                } else {
+                                                    "Reconectar"
+                                                }
+                                            })
+                                            .clicked()
+                                    {
                                         retry = Some(i);
                                     }
                                     if ui
@@ -201,8 +265,13 @@ impl App {
                                     {
                                         stop = Some(i);
                                     }
-                                    ui.add(egui::Label::new(&text).truncate())
-                                        .on_hover_text(text);
+                                    if ui.button("Detalhes").clicked() {
+                                        m.diagnostic = Some(i);
+                                    }
+                                    if ui.available_width() > 42. {
+                                        ui.add(egui::Label::new(&text).truncate())
+                                            .on_hover_text(text);
+                                    }
                                 });
                             } else {
                                 egui::ComboBox::from_id_salt("choose")
