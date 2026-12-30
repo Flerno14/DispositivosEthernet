@@ -15,6 +15,7 @@ using System.Xml.Linq;
 public class Cable {
  public string Id,Name,Description;
  public IPAddress IP,Mask;
+ public string[] Routers;
  public bool Up, Wireless;
  public override string ToString(){
   var state=Up?(IP==null?"conectada, aguardando IPv4":IP.ToString()):"sem link";
@@ -40,9 +41,10 @@ public class Cable {
     let up=n.OperationalStatus==OperationalStatus.Up
     let physical=HasPhysicalBus(n.Id)
     let wireless=n.NetworkInterfaceType==NetworkInterfaceType.Wireless80211
-    from entry in n.GetIPProperties().UnicastAddresses.Where(a=>up && a.Address.AddressFamily==AddressFamily.InterNetwork && a.DuplicateAddressDetectionState==DuplicateAddressDetectionState.Preferred).DefaultIfEmpty()
+    let props=n.GetIPProperties()
+    from entry in props.UnicastAddresses.Where(a=>up && a.Address.AddressFamily==AddressFamily.InterNetwork && a.DuplicateAddressDetectionState==DuplicateAddressDetectionState.Preferred).DefaultIfEmpty()
     orderby (entry!=null) descending, up descending, physical descending, wireless, n.Name, entry==null?"":entry.Address.ToString()
-    select new Cable{Wireless=wireless,Id=n.Id,Name=n.Name,Description=n.Description,IP=entry==null?null:entry.Address,Mask=entry==null?null:entry.IPv4Mask,Up=up}).ToArray();
+    select new Cable{Routers=props.GatewayAddresses.Select(g=>g.Address.ToString()).ToArray(),Wireless=wireless,Id=n.Id,Name=n.Name,Description=n.Description,IP=entry==null?null:entry.Address,Mask=entry==null?null:entry.IPv4Mask,Up=up}).ToArray();
  }
  public bool OutsideSubnet(string address){
   IPAddress remote;

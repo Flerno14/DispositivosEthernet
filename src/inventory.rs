@@ -155,6 +155,9 @@ fn counts(devices: &[Device]) -> BTreeMap<String, usize> {
     map
 }
 impl Inventory {
+    pub(super) fn saved_ips(&self) -> impl Iterator<Item = &str> {
+        self.records.values().map(|row| row.ip.as_str())
+    }
     pub(super) fn open(fav: &favorites::Favorites) -> Self {
         let Some(root) = std::env::var_os("LOCALAPPDATA") else {
             return Self {

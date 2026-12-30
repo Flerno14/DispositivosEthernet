@@ -1,6 +1,8 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.15.7 • Windows
+Versão 6.16.0 • Windows
+
+Configuração > IP fixo > Escolher IP no mapa. Verifique até 1.024 endereços na sub-rede privada da placa selecionada. Verde indica ausência de resposta, sem garantia de disponibilidade. Confira reservas e faixas DHCP antes de aplicar. Usar IP preenche apenas o endereço no formulário. Revise máscara e gateway.
 
 Rede após inicialização
 Em Descoberta, atualize a busca local e selecione a câmera pelo MAC. Em Configuração, mantenha Painel web e use Ler interfaces · SDK quando a câmera estiver fora da sub-rede. A leitura confirma o equipamento por MAC e série sem enviar credenciais. Informe usuário e senha atuais para revisar e aplicar um novo IPv4 fixo. Ler via CGI requer acesso ao painel web. Um favorito sozinho não confirma a presença da câmera.

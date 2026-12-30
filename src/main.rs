@@ -9,6 +9,7 @@ mod display;
 mod favorites;
 mod firewall;
 mod inventory;
+mod ip_picker;
 mod startup;
 use device_list::{DeviceList, SortBy};
 mod encoder;
@@ -81,6 +82,10 @@ const DARK_GREEN: Color32 = Color32::from_rgb(0, 111, 51);
 
 #[derive(Clone, Default, PartialEq, Deserialize)]
 struct Link {
+    #[serde(default)]
+    mask: String,
+    #[serde(default)]
+    routers: Vec<String>,
     id: String,
     name: String,
     description: String,
@@ -160,6 +165,7 @@ enum Page {
 }
 
 struct App {
+    picker: ip_picker::Picker,
     display: display::Scale,
     firewall: firewall::Panel,
     review: review::Review,
@@ -240,6 +246,7 @@ impl App {
     }
     fn with_bridge(bridge: Bridge) -> Self {
         Self {
+            picker: Default::default(),
             display: Default::default(),
             firewall: Default::default(),
             scan_control: Default::default(),
@@ -309,6 +316,7 @@ impl App {
         self.links.get(self.link).cloned().unwrap_or_default()
     }
     fn clear_ports(&mut self) {
+        self.picker.close();
         self.ports.clear();
         self.edit_access = false;
         self.port = None;
@@ -2097,6 +2105,15 @@ impl App {
                             .hint_text("Sem gateway"),
                     );
                 });
+                if ui
+                    .add_enabled(
+                        self.busy.is_empty() && !self.polling && !self.ports[i].multiple,
+                        egui::Button::new("Escolher IP no mapa"),
+                    )
+                    .clicked()
+                {
+                    self.open_picker(i);
+                }
                 if !self.web && editable {
                     caption(ui, "No ONVIF, o gateway vale para todo o equipamento.");
                 }
@@ -2471,6 +2488,7 @@ fn primary(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
 }
 impl eframe::App for App {
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.picker.close();
         if self.busy == "scan" {
             self.scan_control.stop();
         }
@@ -2513,6 +2531,7 @@ impl eframe::App for App {
             && self.health.is_none()
             && self.mosaic.is_none()
             && !self.batch.locked()
+            && !self.picker.open
             && self.last_poll.elapsed() > Duration::from_secs(3)
         {
             self.request("links");
@@ -2647,7 +2666,9 @@ impl eframe::App for App {
                         });
                     });
             });
-        if self.firewall.open {
+        if self.picker.open {
+            self.picker_ui(ctx);
+        } else if self.firewall.open {
             self.firewall_modal(ctx);
         } else if self.encoder.is_some() {
             self.encoder_ui(ctx);

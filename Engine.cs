@@ -77,7 +77,7 @@ public static class Engine {
             return new { };
         }
         var links=Cable.All();
-        if (r.op=="links") return links.Select(c=>new {id=c.Id,name=c.Name,description=c.Description,wireless=c.Wireless,up=c.Up,ip=c.IP==null?"":c.IP.ToString()}).ToArray();
+        if (r.op=="links") return links.Select(c=>new {id=c.Id,mask=c.Mask==null?"":c.Mask.ToString(),routers=c.Routers,name=c.Name,description=c.Description,wireless=c.Wireless,up=c.Up,ip=c.IP==null?"":c.IP.ToString()}).ToArray();
         var link=links.FirstOrDefault(c=>c.Id==r.adapter && c.Up && c.IP!=null && c.IP.ToString()==r.local);
         if (link==null) throw new Exception("A conexão de rede mudou. Confira a placa e o IPv4.");
         if (r.op=="scan") {
@@ -155,6 +155,8 @@ public static class Engine {
         }
         if(!r.dhcp && r.gateway!=null)Gateway.Validate(r.address,r.prefix,r.gateway);
         if(r.sdkNetwork)return CameraInit.NetworkByMac(r,link,endpoint);
+        if(!r.dhcp && r.address!=r.previous && r.address!=endpoint.Host && MacVerification.Resolve(link,r.address)!="")
+            throw new Exception("O IP de destino respondeu ao ARP. Atualize o mapa e escolha outro endereço.");
         string mac=MacVerification.Normalize(r.mac);
         if(mac=="" && r.previous==endpoint.Host)mac=MacVerification.Resolve(link,endpoint.Host);
         if(!r.dhcp && r.mode!="web" && r.gateway!=null && mac=="")throw new Exception("A interface deve informar o MAC para gravar o gateway ONVIF após a troca de IP.");

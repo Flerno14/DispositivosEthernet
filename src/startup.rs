@@ -171,7 +171,7 @@ impl eframe::App for Probe {
                         if let Ok(file) = fs::OpenOptions::new()
                             .create_new(true)
                             .write(true)
-                            .open("amostra-6157.jpg")
+                            .open("amostra-6160.jpg")
                         {
                             let rgb = image
                                 .pixels
@@ -260,6 +260,7 @@ pub(super) fn launch() {
                             ip: "192.0.2.10".into(),
                             up: true,
                             wireless: false,
+                            ..Default::default()
                         });
                         Ok(Box::new(Probe {
                             app,
