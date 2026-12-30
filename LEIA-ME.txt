@@ -1,6 +1,16 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.15.4 • Windows
+Versão 6.15.5 • Windows
+
+Firewall do Windows e descoberta
+Na aba Descoberta, selecione a interface e abra Firewall do Windows junto ao botão de busca. Em janelas estreitas, procure também em Editar busca. A consulta automática ocorre em segundo plano ao selecionar uma conexão e ao iniciar buscas. A leitura requer Windows PowerShell e os módulos NetSecurity, NetTCPIP e NetConnection. Bloqueios, regras antigas e indícios de cache merecem revisão. O cache, por si só, não confirma um descarte.
+
+Para configurar, salve o executável em um caminho estável de confiança. Confirme se a administração da rede permite a exceção. Confira o IPv4 da câmera, sugerido como 192.168.1.108, e clique em Revisar permissão. Confira o caminho, o perfil e os endereços. Ao confirmar, autorize a operação no Windows se solicitado. A regra de entrada persistente limita UDP às portas de origem 37810 e 5050, ao IP remoto informado, ao IP local, ao perfil ativo e ao caminho deste executável. A porta de destino pode variar. Se a política impedir a alteração ou houver bloqueio explícito para o aplicativo, consulte o administrador.
+
+Depois, use Atualizar busca e confira o MAC e a origem da resposta. A regra não é removida ao fechar. Após alterar o IP da câmera, remova a permissão de fábrica se não precisar dela. A autorização é por IP, não por MAC. Outro dispositivo nesse endereço também pode enviar respostas. Em nova versão, pasta ou arquitetura, use Revisar para esta versão e remova a regra antiga quando não for mais necessária. A aplicação não altera regras de terceiros, não desativa a proteção e não migra regras automaticamente.
+
+Validação sem modificar o firewall
+tests/Firewall.ps1 simula as alterações. Para executar o teste Rust ignorado de leitura local, defina DE_TEST_LOCAL com o IPv4 ativo do computador antes de usar --include-ignored.
 
 Descoberta após restauração de fábrica
 Quando há vários IPs apenas em cache para o mesmo MAC, a busca local repete uma vez a descoberta por broadcast do SDK. A lista agrupa os IPs sem escolher um destino. Mapa e CSV preservam os registros individuais. Favoritos mostram o último IP salvo separadamente até a confirmação.

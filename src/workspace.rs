@@ -559,6 +559,9 @@ impl App {
             };
             ui.horizontal_wrapped(|ui| {
                 ui.heading("Equipamentos");
+                if width < THREE {
+                    self.firewall_button(ui);
+                }
                 if !pending {
                     ui.label(
                         RichText::new(format!(

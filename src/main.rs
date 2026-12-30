@@ -6,6 +6,7 @@ mod credentials;
 mod csv_dialog;
 mod device_list;
 mod favorites;
+mod firewall;
 mod inventory;
 mod startup;
 use device_list::{DeviceList, SortBy};
@@ -158,6 +159,7 @@ enum Page {
 }
 
 struct App {
+    firewall: firewall::Panel,
     review: review::Review,
     profiles: profiles::Profiles,
     inventory: inventory::Inventory,
@@ -225,6 +227,7 @@ impl App {
         navigation::style(&cc.egui_ctx);
         let control = bridge::ScanControl::default();
         let mut app = Self::with_bridge(Bridge::new(control.clone()));
+        app.firewall.enabled = true;
         app.scan_control = control;
         app.activity = activity::Activity::open();
         app.profiles = profiles::Profiles::open();
@@ -234,6 +237,7 @@ impl App {
     }
     fn with_bridge(bridge: Bridge) -> Self {
         Self {
+            firewall: Default::default(),
             scan_control: Default::default(),
             scan_start: Instant::now(),
             review: Default::default(),
@@ -805,6 +809,7 @@ impl App {
             self.review.diagnostics = Value::Null;
         }
         if op == "scan" {
+            self.firewall.refresh();
             self.scan_control.begin();
             self.scan_start = Instant::now();
         }
@@ -1732,6 +1737,7 @@ impl App {
             if can_search && self.busy.is_empty() && (clicked || enter) {
                 self.request("scan");
             }
+            self.firewall_button(ui);
             if !link.id.is_empty() && link.wifi_notice().is_none() {
                 ui.add(egui::Label::new(
                     RichText::new(if link.usable() {
@@ -2458,6 +2464,7 @@ impl eframe::App for App {
         }
     }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.firewall.tick(ctx, self.connection());
         // Open on the UI thread, after the click and before rendering the next frame.
         if self.busy == "export_csv" {
             let result = csv_dialog::choose(frame, self.activity.exporting_batch)
@@ -2627,7 +2634,9 @@ impl eframe::App for App {
                         });
                     });
             });
-        if self.encoder.is_some() {
+        if self.firewall.open {
+            self.firewall_modal(ctx);
+        } else if self.encoder.is_some() {
             self.encoder_ui(ctx);
         } else if self.health.is_some() {
             self.health_ui(ctx);
@@ -2667,6 +2676,7 @@ impl eframe::App for App {
     }
 }
 fn main() -> eframe::Result {
+    firewall::admin_entry();
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--diagnostico")) {
         let b = bridge::Bridge::new(Default::default());
         if b.tx.send(serde_json::json!({"op":"compatibility"})).is_ok() {
