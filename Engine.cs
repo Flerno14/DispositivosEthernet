@@ -142,6 +142,7 @@ public static class Engine {
     }
 
     public static int Run(string argument) {
+        CameraInit.EmbeddedRoot=argument;
         var utf8 = new UTF8Encoding(false);
         Console.SetIn(new System.IO.StreamReader(Console.OpenStandardInput(), utf8));
         Console.SetOut(new System.IO.StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true });

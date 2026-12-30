@@ -7,16 +7,18 @@ use std::path::PathBuf;
 
 const ENGINE: &[u8] = include_bytes!("../Rede.dll");
 
-fn library() -> std::io::Result<(PathBuf, fs::File)> {
+const SDK: &[u8] = include_bytes!(env!("NETSDK_FILE"));
+
+fn library(name: &str, bytes: &'static [u8]) -> std::io::Result<(PathBuf, fs::File)> {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hash = DefaultHasher::new();
-    ENGINE.hash(&mut hash);
+    bytes.hash(&mut hash);
     let base = std::env::var_os("LOCALAPPDATA").ok_or(std::io::ErrorKind::NotFound)?;
     let dir = PathBuf::from(base)
         .join("DispositivosEthernet")
         .join(format!("{:016x}", hash.finish()));
     fs::create_dir_all(&dir)?;
-    let path = dir.join("Rede.dll");
+    let path = dir.join(name);
     if !path.exists() {
         let temp = dir.join(format!("{}.tmp", std::process::id()));
         let mut file = fs::OpenOptions::new()
@@ -24,7 +26,7 @@ fn library() -> std::io::Result<(PathBuf, fs::File)> {
             .create_new(true)
             .open(&temp)?;
         let result = (|| {
-            file.write_all(ENGINE)?;
+            file.write_all(bytes)?;
             file.sync_all()?;
             drop(file);
             match fs::rename(&temp, &path) {
@@ -40,13 +42,15 @@ fn library() -> std::io::Result<(PathBuf, fs::File)> {
         .read(true)
         .share_mode(1) // FILE_SHARE_READ
         .open(&path)?;
-    if file.metadata()?.len() != ENGINE.len() as u64 {
+    if file.metadata()?.len() != bytes.len() as u64 {
         return Err(std::io::ErrorKind::InvalidData.into());
     }
-    let mut bytes = vec![0; ENGINE.len()];
-    file.read_exact(&mut bytes)?;
-    if bytes != ENGINE {
-        return Err(std::io::ErrorKind::InvalidData.into());
+    let mut buffer = vec![0u8; 128 * 1024];
+    for chunk in bytes.chunks(buffer.len()) {
+        file.read_exact(&mut buffer[..chunk.len()])?;
+        if &buffer[..chunk.len()] != chunk {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
     }
     Ok((path, file))
 }
@@ -69,7 +73,26 @@ extern "system" {
     ) -> i32;
 }
 pub fn run() -> Result<(), String> {
-    let (path, _verified_engine) = library().map_err(|e| e.to_string())?;
+    let (path, _verified_engine) = library("Rede.dll", ENGINE).map_err(|e| e.to_string())?;
+    let sdk = if std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--sdk")) {
+        Some(
+            library("dhnetsdk.dll", SDK)
+                .map_err(|e| format!("Falha ao preparar o SDK incorporado: {e}"))?,
+        )
+    } else {
+        None
+    };
+    let sdk_path: Vec<u16> = sdk
+        .as_ref()
+        .map(|(p, _)| {
+            p.parent()
+                .unwrap()
+                .as_os_str()
+                .encode_wide()
+                .chain(Some(0))
+                .collect()
+        })
+        .unwrap_or_else(|| vec![0]);
     let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(Some(0)).collect()
@@ -120,7 +143,7 @@ pub fn run() -> Result<(), String> {
                 path.as_ptr(),
                 wide("Engine").as_ptr(),
                 wide("Run").as_ptr(),
-                wide("").as_ptr(),
+                sdk_path.as_ptr(),
                 &mut code,
             ))
         });

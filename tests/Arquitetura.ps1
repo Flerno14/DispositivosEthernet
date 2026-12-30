@@ -1,6 +1,6 @@
 param([Parameter(Mandatory=$true)][string]$Version, [switch]$RequireSdk)
 $ErrorActionPreference = 'Stop'
-if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Versão inválida.' }
+if ($Version -notmatch '^\d+\.\d+\.\d+-rc\.\d+$') { throw 'Versão inválida.' }
 function Read-MachineCode($path) {
     $file = [IO.BinaryReader]::new([IO.File]::OpenRead($path))
     try {

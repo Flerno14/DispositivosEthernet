@@ -102,10 +102,11 @@ fn engine_permission_errors() {
     assert!(engine_error(&std::io::Error::from_raw_os_error(5)).contains("segurança"));
 }
 impl Engine {
-    fn start() -> Result<Self, String> {
+    fn start(sdk: bool) -> Result<Self, String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let mut child = Command::new(exe)
             .arg("--rede")
+            .args(sdk.then_some("--sdk"))
             .creation_flags(0x08000000)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -180,12 +181,14 @@ fn structured_phase_only() {
     );
 }
 fn needs_sdk(r: &Value) -> bool {
-    r["op"] == "initialize" || (r["op"] == "scan" && !r["range"].is_null())
+    r["op"] == "compatibility"
+        || r["op"] == "initialize"
+        || (r["op"] == "scan" && !r["range"].is_null())
 }
 
 fn dispatch(worker: &mut Option<Engine>, request: &Value) -> Result<Value, Failure> {
     if worker.is_none() {
-        *worker = Some(Engine::start().map_err(Failure::rejected)?);
+        *worker = Some(Engine::start(needs_sdk(request)).map_err(Failure::rejected)?);
     }
     match worker.as_mut().unwrap().run(request) {
         Ok(e) if e.ok => Ok(e.data.unwrap_or(Value::Null)),
@@ -201,6 +204,7 @@ fn dispatch(worker: &mut Option<Engine>, request: &Value) -> Result<Value, Failu
 fn sdk_routes() {
     use serde_json::json;
     assert!(needs_sdk(&json!({"op":"initialize"})));
+    assert!(needs_sdk(&json!({"op":"compatibility"})));
     assert!(needs_sdk(&json!({"op":"scan","range":"a"})));
     for op in ["scan", "video", "apply", "verify_mac", "links", "ntp_apply"] {
         assert!(!needs_sdk(&json!({"op":op})));

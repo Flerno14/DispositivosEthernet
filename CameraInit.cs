@@ -56,7 +56,7 @@ internal static class CameraInit {
                 return;
             }
         }
-        throw new Exception(name==Sdk && Win64?"NetSDK Dahua x64 ausente ou incompatível. Execute Preparar-NetSDK64.ps1 com o pacote oficial.": "IP Utility Next: "+name+" ausente, inacessível ou de versão não validada.");
+        throw new Exception(name==Sdk?"Falha na integridade do SDK incorporado.": "IP Utility Next: "+name+" ausente, inacessível ou de versão não validada.");
     }
     static readonly string[] UtilityHashes={"677A68715BEBF1FE9D679C7103EE513D08D806F939E81E9B496BD58AB4A32B36","19BA71C31BF90C69BC9322E5E9FA2E3D220C0E0498E234AC157DDE9D63C14EB1"};
     internal static object Inspect(IEnumerable<string> roots,string name,params string[] hashes){
@@ -74,9 +74,10 @@ internal static class CameraInit {
     static extern IntPtr GetProcAddress(IntPtr module, string name);
     static bool Win64 {get{return IntPtr.Size==8;}}
     static string ExpectedHash {get{return Win64?"E5463ED074E8094C2E6A5F2D048E005CE3FF505B3432A746EE645FE556DD3A6E":SdkHash;}}
+    internal static string EmbeddedRoot;
     static IEnumerable<string> SdkRoots(){
-        if(!Win64)return Roots();
-        return new[]{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DispositivosEthernet","NetSDK","Win64-92777")};
+        if(String.IsNullOrEmpty(EmbeddedRoot))return new string[0];
+        return new[]{EmbeddedRoot};
     }
     // Win64 includes a trailing callback pointer and the extended account fields.
     // tests/NetSDK64.cpp checks this against the matching vendor header.

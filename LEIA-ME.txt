@@ -1,15 +1,13 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Para abrir
-Escolha DispositivosEthernet-6.1.0-x64.exe ou DispositivosEthernet-6.1.0-x86.exe. Basta o executável da edição escolhida. O programa usa processos do próprio executável para as consultas. As duas edições usam os mesmos dados locais do perfil do Windows. Evite editar o inventário simultaneamente.
+Versão experimental 6.2.0-rc.1 • Windows
+Use apenas o EXE da arquitetura desejada. Cada edição traz o seu NetSDK incorporado. Não é necessário preparar o SDK ou instalar o IP Utility no computador de destino para a busca por faixa. Na primeira utilização da busca por faixa, da inicialização ou do diagnóstico, a aplicação cria uma cópia da DLL em %LOCALAPPDATA%\DispositivosEthernet em uma subpasta específica do conteúdo. Exige permissão de gravação e carregamento de DLLs nesse local. Se a cópia divergir, o programa recusa o carregamento.
 
-Versão 6.1.0
-• x64 usa o NetSDK Dahua Win64 3.6.1.92777. Neste PC a DLL já foi preparada. Em outra máquina, obtenha o pacote C++ Win64 V3.061.0000002.0.R.261113 no portal https://depp.dahuasecurity.com/knowledgeBase e execute Preparar-NetSDK64.ps1 -Arquivo seguido do caminho do .7z. Requer 7-Zip. O script verifica o arquivo e a DLL pelo SHA-256 e instala a biblioteca no perfil atual.
-• x86 usa o SDK Intelbras do IP Utility Next 3.6.0.89750 já validado. O assistente externo do IP Utility é opcional nas duas edições.
-• Sem o SDK da edição em uso a inicialização de câmeras fica indisponível e a busca por faixa tem cobertura parcial. Para verificar a instalação, abra Manutenção → Diagnóstico de compatibilidade → Verificar componentes.
-• As duas edições foram testadas em Windows x64. O recurso RTSP usa o FFmpeg x64 preparado separadamente.
-• O mosaico mostra as duas linhas sem rolagem. A assinatura Authenticode pode ser solicitada com compilar.ps1 -Certificado e a impressão digital de um certificado válido.
+O assistente externo do IP Utility só fica disponível com a instalação do fabricante. A aplicação continua usando .NET Framework 4.x e FFmpeg externo para RTSP. Para vídeo RTSP consulte Preparar-RTSP.ps1. O inventário e as preferências permanecem no perfil do Windows.
 
+Teste interno. A redistribuição dos componentes dos fabricantes a terceiros não foi confirmada. Os executáveis não têm assinatura digital. A edição x64 usa Dahua 3.6.1.92777 e a x86 usa a biblioteca 3.6.0.89750 do IP Utility. A ativação de câmera nova ainda requer validação prática.
+
+Para compilar, a máquina de desenvolvimento precisa das duas DLLs de origem identificadas por SHA-256 em compilar.ps1, ou apenas a da edição selecionada com -Arquitetura. Na compilação x64 o script Preparar-NetSDK64.ps1 pode ser usado para preparar a DLL de origem. O código-fonte não inclui as DLLs proprietárias. Use o alvo e as ferramentas GNU ou MSVC da arquitetura correspondente.
 Versão 5.9.0
 • Descoberta → Mosaico 2×2. Escolha até quatro câmeras distintas dentre os resultados filtrados. Selecione uma câmera por quadro e informe o acesso individualmente. As demais continuam abertas durante a configuração. Use Parar, Reconectar, Parar todas ou Fechar.
 • A prévia mostra codec identificado, resolução exibida, quadros por segundo apresentados e tempo até o primeiro quadro. O tempo inclui a inicialização do leitor e não mede atraso de ponta a ponta. Sem quadros novos por dois segundos aparece um aviso. Após quatro segundos sem novos quadros a transmissão em andamento é encerrada.
@@ -115,7 +113,7 @@ Use os botões de preenchimento na ficha, configuração ou manutenção. Confir
 A identificação depende dos dados de inicialização fornecidos pelo SDK ou de uma declaração explícita do dispositivo. Dados ausentes ou contraditórios aparecem como Estado desconhecido. O destaque laranja no mapa indica que falta inicializar. Conflitos de IP têm prioridade em vermelho.
 
 Versão 4.1.2
-A instalação de 32 bits em Arquivos de Programas tem prioridade sobre a do perfil do usuário. A biblioteca e o assistente externo precisam corresponder a uma das versões verificadas.
+Para o assistente externo opcional, a instalação em Arquivos de Programas (x86) tem prioridade sobre a do perfil do usuário. A biblioteca e o assistente externo precisam corresponder a uma das versões verificadas.
 Se o mesmo IP aparecer com MACs diferentes, a lista separa os registros e o mapa sinaliza o possível conflito em vermelho. Um registro em cache pode estar desatualizado. Confira as conexões e refaça a busca. Ações direcionadas ao IP ambíguo ficam bloqueadas enquanto o conflito estiver nos resultados.
 Uma confirmação por MAC fica pendente durante a sessão mesmo ao trocar de câmera ou refazer a busca. Para retomar, escolha a interface original e abra Configuração. A releitura da rede exige autenticação novamente. Antes de iniciar outra alteração, conclua a pendência ou confirme o descarte. Descartar não desfaz alterações no dispositivo. Fechar o aplicativo encerra a sessão.
 
@@ -136,7 +134,7 @@ Confira a interface e os valores carregados. Clique em Aplicar no equipamento pa
 O aplicativo usa uma interface nativa em Rust com egui. O mesmo executável inicia um processo auxiliar para as consultas de rede. Uma biblioteca .NET incorporada é carregada a partir de uma cópia privada em %LOCALAPPDATA%\DispositivosEthernet.
 
 Código-fonte
-Para compilar em Windows x64, use Rust com os alvos i686 e x86_64, seus vinculadores e o compilador C# do .NET Framework 4.x. Execute compilar.ps1 -Arquitetura x64 e compilar.ps1 -Arquitetura x86 com as ferramentas correspondentes no PATH. A opção ambas exige ferramentas compatíveis com ambos os alvos. No ambiente GNU local use windres e dlltool LLVM-MinGW para x64 com CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS igual a "-C link-arg=-static -C linker=rust-lld -C linker-flavor=ld.lld". Para x86 use MinGW i686 e link estático. O script gera Rede.dll antes do Cargo. Teste as duas edições com tests\Arquitetura.ps1 -Version 6.1.0 -RequireSdk. Para validar as estruturas x64, compile tests/NetSDK64.cpp em modo de verificação C++17 com a pasta Include/Common do pacote oficial.
+Para compilar em Windows x64, use Rust com os alvos i686 e x86_64, seus vinculadores e o compilador C# do .NET Framework 4.x. Execute compilar.ps1 -Arquitetura x64 e compilar.ps1 -Arquitetura x86 com as ferramentas correspondentes no PATH. A opção ambas exige ferramentas compatíveis com ambos os alvos. No ambiente GNU local use windres e dlltool LLVM-MinGW para x64 com CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS igual a "-C link-arg=-static -C linker=rust-lld -C linker-flavor=ld.lld". Para x86 use MinGW i686 e link estático. O script gera Rede.dll antes do Cargo. Teste as duas edições com tests\Arquitetura.ps1 -Version 6.2.0-rc.1 -RequireSdk. Para validar as estruturas x64, compile tests/NetSDK64.cpp em modo de verificação C++17 com a pasta Include/Common do pacote oficial.
 
 
 Paleta
@@ -145,7 +143,7 @@ Verde de destaque #00A84B, branco #FFFFFF, fundo #F7F7F7, grafite #333333, texto
 Em Configuração, Consultar modelo lê o valor declarado pelo equipamento por ONVIF ou pela API CGI com a conta informada.Clique no olho, informe a conta do painel web e selecione Entrar e consultar para abrir a ficha.
 
 Manutenção
-Selecione a câmera descoberta e a operação na aba Manutenção. A inicialização cria a primeira senha de admin em dispositivos que o SDK reconhece como novos. Ela requer o NetSDK Dahua x64 preparado ou, na edição x86, o SDK da versão compatível do IP Utility Next instalado em Arquivos de Programas (x86)\IP Utility ou %USERPROFILE%\IP Utility. Como alternativa, abra o assistente oficial pelo botão da própria aba e selecione o MAC indicado.
+Selecione a câmera descoberta e a operação na aba Manutenção. A inicialização cria a primeira senha de admin em dispositivos que o SDK reconhece como novos. Ela usa o SDK incorporado. Como alternativa, abra o assistente oficial pelo botão da própria aba e selecione o MAC indicado.
 Para restaurar um backup ou atualizar o firmware, informe uma conta ONVIF de manutenção e selecione o arquivo compatível com o modelo e a revisão de hardware. Confira o modelo e a série na revisão antes de confirmar. O equipamento deve oferecer StartSystemRestore ou StartFirmwareUpgrade por HTTP. Use a ficha para conferir a versão depois que a câmera voltar à rede. Um backup pode alterar o IP e as credenciais.
 
 Após aplicar IPv4, o aplicativo procura o MAC da interface por DHDiscover e por resolução ARP ativa quando o destino está na sub-rede. Com DHCP, mostra o endereço observado. Se a câmera demorar ou solicitar reinício, use Verificar rede novamente em Configuração, sem reenviar a alteração.
@@ -155,7 +153,7 @@ Em Configuração, leia as interfaces e desmarque DHCP para editar IP, máscara 
 O reinício interrompe o vídeo temporariamente. Aguarde o retorno do dispositivo antes de repetir o pedido.
 
 
-A busca por faixa consulta o NetSDK Dahua x64 ou, na edição x86, o SDK instalado com o IP Utility Next em Arquivos de Programas (x86)\IP Utility ou %USERPROFILE%\IP Utility. A consulta usa o IPv4 da interface selecionada e lotes de até 256 destinos, com limite total de 1.024. Respostas do SDK aparecem identificadas na lista. A comunicação com outras sub-redes depende da conectividade de ida e volta.
+A busca por faixa consulta o SDK incorporado da arquitetura em uso. A consulta usa o IPv4 da interface selecionada e lotes de até 256 destinos, com limite total de 1.024. Respostas do SDK aparecem identificadas na lista. A comunicação com outras sub-redes depende da conectividade de ida e volta.
 
 
 Em Descoberta, pesquise na lista por parte do IP, MAC ou modelo. Use Ordenar por e selecione Crescente ou Decrescente. Limpar volta a mostrar todos os equipamentos da última busca.
