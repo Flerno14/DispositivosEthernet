@@ -9,9 +9,9 @@ using System.Xml.Linq;
 
 internal sealed class Request {
     public string op, adapter, local, url, mode, user, password, token, address, range, file, mac, email, serial, previous, panel, onvif, gateway, oldGateway;
-    public bool progress;
+    public bool progress, allowHttp;
     public string[] conflicts, occupied;
-    public string fileHash, reviewedModel, reviewedHardware, reviewedFirmware;
+    public string backupTransport, fileHash, reviewedModel, reviewedHardware, reviewedFirmware;
     internal void CheckDestination(){
         if(dhcp)return;
         CheckTarget(address);
@@ -48,6 +48,7 @@ public static class Engine {
         }
         if (r.op=="export_csv") return new {file=Maintenance.PickFile(true,r.report)};
         if(r.op=="compatibility")return CameraInit.Diagnostics();
+        if (r.op=="check_backup") return CameraBackup.Inspect();
         if (r.op=="pick_file") return new {file=Maintenance.PickFile()};
         if (r.op=="panel") {
             var uri=Endpoint(r);r.CheckTarget(uri.Host);
@@ -79,6 +80,7 @@ public static class Engine {
             WebCamera.Video(link.IP,endpoint,new NetworkCredential(r.user,r.password),r.channel,r.stream);
             return new {};
         }
+        if(r.op=="backup_review" || r.op=="camera_backup") return CameraBackup.Export(r,link.IP,endpoint);
         if(r.op=="reconcile"){
             r.op="maintenance_identity";
             return WebCamera.SystemAction(link.IP,endpoint,r);

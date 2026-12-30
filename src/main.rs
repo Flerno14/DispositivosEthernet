@@ -434,6 +434,8 @@ impl App {
                 | "restore"
                 | "firmware"
                 | "maintenance_identity"
+                | "backup_review"
+                | "camera_backup"
                 | "clock_review"
                 | "ntp_review"
                 | "ntp_apply"
@@ -483,6 +485,42 @@ impl App {
             });
             req["password"] = json!(self.maintenance.password);
             req["email"] = json!(self.maintenance.email.trim());
+            if matches!(op, "backup_review" | "camera_backup") {
+                let f = &self.maintenance;
+                if f.view().0 != 6
+                    || web
+                    || device.onvif.is_empty()
+                    || (!device.onvif.starts_with("https://") && !f.allow_http)
+                {
+                    self.error = true;
+                    self.status =
+                        "Confira o acesso ONVIF e o transporte antes de continuar.".into();
+                    return;
+                }
+                req["allowHttp"] = json!(f.allow_http);
+                if op == "camera_backup" {
+                    let v = &f.reviewed;
+                    if v["ip"] != device.ip
+                        || v["serial"] != f.serial
+                        || f.serial.trim().is_empty()
+                        || different_serial(&f.serial, device.detail("serial"))
+                        || v["url"] != device.onvif
+                        || v["mac"] != device.mac
+                        || !matches!(v["transport"].as_str(), Some("http" | "https"))
+                    {
+                        self.error = true;
+                        self.status = "Identidade alterada. Consulte o suporte novamente.".into();
+                        return;
+                    }
+                    req["serial"] = json!(f.serial);
+                    req["reviewedModel"] = v["model"].clone();
+                    req["reviewedHardware"] = v["hardware"].clone();
+                    req["reviewedFirmware"] = v["firmware"].clone();
+                    req["backupTransport"] = v["transport"].clone();
+                }
+                self.maintenance.reviewed = Value::Null;
+                self.maintenance.receipt = Value::Null;
+            }
             if matches!(op, "firmware" | "restore")
                 || (op == "maintenance_identity"
                     && self.maintenance.needs_file()
@@ -658,6 +696,10 @@ impl App {
         if op == "export_csv" {
             req = json!({"op":op,"report":self.activity.exporting_batch});
         }
+        if op == "check_backup" {
+            req = json!({"op":op});
+            self.maintenance.receipt = Value::Null;
+        }
         if op == "compatibility" {
             req = json!({"op":"compatibility"});
             self.review.diagnostics = Value::Null;
@@ -701,6 +743,9 @@ impl App {
             "pick_file" => "Selecionando arquivo…",
             "initialize" => "Inicializando a conta admin…",
             "restore" => "Enviando o backup de configuração…",
+            "backup_review" => "Consultando suporte ao backup ONVIF…",
+            "camera_backup" => "Baixando e verificando a cópia protegida…",
+            "check_backup" => "Verificando arquivo local…",
             "firmware" => "Enviando firmware. Mantenha a câmera ligada…",
             "ports" => "Lendo interfaces do equipamento…",
             "apply" => "Aplicando configuração IPv4…",
@@ -723,6 +768,11 @@ impl App {
             self.busy.clear();
         }
         let data = reply.result.map_err(|e| {
+            if matches!(op, "backup_review" | "camera_backup") {
+                self.maintenance.password.clear();
+                self.maintenance.review = false;
+                self.maintenance.reviewed = Value::Null;
+            }
             if matches!(op, "firmware" | "restore" | "maintenance_identity") {
                 self.maintenance.reviewed = Value::Null;
                 self.maintenance.review = false;
@@ -1112,7 +1162,24 @@ impl App {
                     self.clear_ports();
                 }
             }
-            "clock_review" | "maintenance_identity" | "ntp_review" => {
+            "check_backup" | "camera_backup" => {
+                if data["cancelled"] == true {
+                    self.status = "Verificação cancelada.".into();
+                    return Ok(());
+                }
+                if data["file"].as_str().is_none() || !review::valid_file(&json!({"artifact":data}))
+                {
+                    return Err("Comprovante de backup inválido.".into());
+                }
+                self.maintenance.receipt = data;
+                self.status = if op == "camera_backup" {
+                    "Cópia da câmera protegida e verificada."
+                } else {
+                    "Integridade da cópia local verificada."
+                }
+                .into();
+            }
+            "backup_review" | "clock_review" | "maintenance_identity" | "ntp_review" => {
                 if let Some(d) = self.chosen.and_then(|i| self.devices.get(i)) {
                     if data["ip"].as_str() == Some(d.ip.as_str()) {
                         let sn = data["serial"].as_str().unwrap_or("").trim();
@@ -1149,6 +1216,16 @@ impl App {
                             self.maintenance.reviewed["path"] = json!(self.maintenance.file.trim());
                             self.maintenance.reviewed["operation"] =
                                 json!(self.maintenance.file_op());
+                        }
+                        if op == "backup_review" {
+                            if self.maintenance.view().0 != 6
+                                || !matches!(data["transport"].as_str(), Some("http" | "https"))
+                            {
+                                return Err("Consulte o suporte ao backup novamente.".into());
+                            }
+                            self.maintenance.reviewed = data.clone();
+                            self.maintenance.reviewed["mac"] = json!(d.mac);
+                            self.maintenance.reviewed["url"] = json!(d.onvif);
                         }
                         if op == "ntp_review" {
                             self.maintenance.load_ntp(&data["ntp"])?;

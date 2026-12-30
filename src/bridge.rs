@@ -145,7 +145,10 @@ fn deadline(op: &str) -> Duration {
         "return_status" => 10,
         "links" => 20,
         "scan" => 300,
-        "firmware" | "restore" | "pick_file" | "export_csv" | "vendor_wizard" => 1800,
+        "camera_backup" => 120,
+        "check_backup" | "firmware" | "restore" | "pick_file" | "export_csv" | "vendor_wizard" => {
+            1800
+        }
         _ => 90,
     })
 }

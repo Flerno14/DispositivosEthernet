@@ -1,6 +1,18 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.9.0 • Windows
+Versão 6.10.0 • Windows
+
+Piloto de backup da configuração da câmera
+• Selecione a câmera em Manutenção → Criar backup da câmera. Este recurso é independente do backup do inventário e não altera a configuração da câmera.
+• Informe uma conta ONVIF autorizada. Em HTTP, use apenas uma rede de confiança e confirme o aviso. Mesmo sem enviar a senha em texto aberto, a configuração transferida por HTTP pode expor segredos. Prefira HTTPS com certificado válido.
+• Verificar suporte consulta GetDeviceInformation e GetSystemUris. A disponibilidade depende do modelo, firmware e conta. A câmera precisa fornecer SystemBackupUri. A permissão efetiva de download pode ser recusada mesmo após a consulta.
+• Revise IP, modelo, série, firmware e transporte. Criar cópia protegida repete a consulta, confere a identidade e baixa somente do mesmo IP, sem redirecionamento. O piloto aceita conteúdo binário de até 16 MiB. Não há suporte ao método antigo GetSystemBackup, a portais web ou a formatos de texto.
+• A cópia .debackup contém a configuração nativa, identificação e SHA-256 protegidos por DPAPI para a conta atual do Windows. Pasta local em %LOCALAPPDATA%\DispositivosEthernet\BackupsCameras. A cópia passa por releitura antes da publicação. Não conte com acesso em outro computador ou após perder o perfil do Windows.
+• Verificar cópia existente permite conferir integridade sem transmitir o conteúdo à câmera. Sem dispositivos, use Verificar backup de câmera em Manutenção. Os metadados identificam a origem do arquivo, mesmo se outra câmera estiver selecionada.
+• A integridade local não comprova restauração. O piloto não oferece extração nem restauração de .debackup. Mantenha o backup oficial do fabricante. O envio desses arquivos como firmware ou restauração nativa é bloqueado.
+• Especificação ONVIF Core, seção 8.3.2, https://www.onvif.org/onvif/specs/core/ONVIF-Core-Specification.pdf
+
+Histórico da versão 6.9.0 • Windows
 
 Novidades da 6.9.0
 • Mosaico 2×2 → Mosaicos salvos. Com câmeras nos quadros, dê um nome ao conjunto e salve. Para abrir outro conjunto, use Parar todas. A lista pertence ao perfil de busca atual.
@@ -203,4 +215,5 @@ A busca por faixa consulta o SDK incorporado da arquitetura em uso. A consulta u
 Em Descoberta, pesquise na lista por parte do IP, MAC ou modelo. Use Ordenar por e selecione Crescente ou Decrescente. Limpar volta a mostrar todos os equipamentos da última busca.
 
 Na busca por faixa, digite o IP inicial para sugerir os três primeiros octetos no IP final. Complete o último octeto e pressione Enter para buscar. O IP final também pode ser editado por inteiro.
+
 

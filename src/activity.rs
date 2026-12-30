@@ -96,6 +96,8 @@ fn action(op: &str) -> Option<&'static str> {
         "ports" => "Leitura de interfaces",
         "apply" => "Configuração IPv4",
         "verify_mac" => "Confirmação de rede e MAC",
+        "backup_review" => "Consulta de backup ONVIF",
+        "camera_backup" => "Backup protegido da câmera",
         "ntp_review" => "Consulta NTP",
         "ntp_apply" => "Configuração NTP",
         "initialize" => "Inicialização",

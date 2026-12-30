@@ -27,6 +27,7 @@ internal static class Maintenance {
         CameraInit.Activate(new CameraInit.Input {local=r.local,ip=endpoint.Host,mac=r.mac,password=r.password,email=r.email});
     }
     internal static string Digest(FileStream file){
+        if(CameraBackup.IsProtected(file))throw new Exception("Cópia protegida do piloto. Não envie este arquivo como backup nativo ou firmware.");
         if(file.Length==0)throw new Exception("O arquivo está vazio.");
         file.Position=0;
         using(var hash=System.Security.Cryptography.SHA256.Create()){

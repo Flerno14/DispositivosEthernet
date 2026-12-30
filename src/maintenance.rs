@@ -3,6 +3,8 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Form {
     action: usize,
+    pub(super) allow_http: bool,
+    pub(super) receipt: Value,
     picked: bool,
     browse: bool,
     pub user: String,
@@ -50,12 +52,21 @@ impl Form {
                 && !self.password.is_empty()
                 && self.password == self.repeat;
         }
+        if self.action == 6
+            && (d.detail("initialization") == "new"
+                || d.onvif.is_empty()
+                || (!d.onvif.starts_with("https://") && !self.allow_http))
+        {
+            return false;
+        }
         !self.user.trim().is_empty()
             && !self.password.is_empty()
             && (!self.needs_file() || !self.file.trim().is_empty())
     }
     fn next_label(&self) -> &'static str {
-        if self.action == 5 {
+        if self.action == 6 {
+            "Verificar suporte"
+        } else if self.action == 5 {
             "Consultar NTP"
         } else {
             "Revisar operação"
@@ -174,13 +185,14 @@ impl Form {
     }
 }
 
-const LABELS: [&str; 6] = [
+const LABELS: [&str; 7] = [
     "Inicializar câmera",
     "Restaurar backup",
     "Atualizar firmware",
     "Sincronizar hora",
     "Reiniciar câmera",
     "Gerenciar NTP",
+    "Criar backup",
 ];
 fn operation_menu(ui: &mut egui::Ui, init: &str) -> Option<usize> {
     let mut chosen = None;
@@ -229,16 +241,26 @@ fn operation_menu(ui: &mut egui::Ui, init: &str) -> Option<usize> {
             }
         });
     }
+    if ui
+        .add_sized(
+            [ui.available_width(), 32.],
+            egui::Button::new("Criar backup da câmera · ONVIF · Piloto"),
+        )
+        .clicked()
+    {
+        chosen = Some(6);
+    }
     chosen
 }
 
-const OPS: [&str; 6] = [
+const OPS: [&str; 7] = [
     "initialize",
     "restore",
     "firmware",
     "sync_clock",
     "reboot",
     "ntp_apply",
+    "camera_backup",
 ];
 
 #[cfg(test)]
@@ -262,6 +284,54 @@ mod tests {
         assert!(form.ready_for_review(&d));
         form.review = true;
         assert!(!form.ready_for_review(&d));
+    }
+    #[test]
+    fn backup_requires_explicit_review_and_identity() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut a = App::with_bridge(Bridge {
+            tx,
+            rx: std::sync::mpsc::channel().1,
+        });
+        a.devices=serde_json::from_value(json!([{"ip":"192.0.2.3","mac":"02-00-00-00-00-03","source":"SDK","onvif":"http://192.0.2.3/onvif","web":"http://192.0.2.3","info":{"serial":"S"},"model":"M","outside":false}])).unwrap();
+        a.select_device(0);
+        a.maintenance = Form::selected(6);
+        a.maintenance.user = "test".into();
+        a.maintenance.password = "demo".into();
+        assert!(!a.maintenance.ready_for_review(&a.devices[0]));
+        a.request("backup_review");
+        assert!(rx.try_recv().is_err());
+        a.maintenance.allow_http = true;
+        a.request("camera_backup");
+        assert!(rx.try_recv().is_err());
+        a.review_maintenance();
+        let req = rx.try_recv().unwrap();
+        assert_eq!(req["op"], "backup_review");
+        assert_eq!(req["mode"], "onvif");
+        let data = json!({"ip":"192.0.2.3","serial":"S","model":"M","hardware":"H","firmware":"F","transport":"http"});
+        a.receive(Reply {
+            op: "backup_review".into(),
+            result: Ok(data),
+        })
+        .unwrap();
+        assert!(a.maintenance.review && rx.try_recv().is_err());
+        a.devices[0].mac = "02-00-00-00-00-04".into();
+        a.request("camera_backup");
+        assert!(rx.try_recv().is_err());
+        a.devices[0].mac = "02-00-00-00-00-03".into();
+        a.request("camera_backup");
+        let r = rx.try_recv().unwrap();
+        assert_eq!(r["reviewedModel"], "M");
+        assert_eq!(r["serial"], "S");
+        assert_eq!(r["backupTransport"], "http");
+        assert!(a.maintenance.reviewed.is_null());
+        a.receive(Reply {
+            op: "camera_backup".into(),
+            result: Ok(json!({"file":"sample.debackup","size":51,"sha256":"A".repeat(64)})),
+        })
+        .unwrap();
+        assert_eq!(a.maintenance.receipt["size"], 51);
+        a.request("check_backup");
+        assert_eq!(rx.try_recv().unwrap(), json!({"op":"check_backup"}));
     }
     #[test]
     fn reviewed_file_bound_to_device_and_action() {
@@ -393,6 +463,7 @@ impl App {
         } else {
             self.maintenance.check_return = false;
             self.request(match action {
+                6 => "backup_review",
                 5 => "ntp_review",
                 3 => "clock_review",
                 _ => "maintenance_identity",
@@ -411,6 +482,7 @@ impl App {
         };
         let f = &self.maintenance;
         if d.blocked()
+            || !f.receipt.is_null()
             || f.is_menu(d.detail("initialization"))
             || (f.action == 0 && d.detail("initialization") == "ready")
         {
@@ -449,6 +521,28 @@ impl App {
                 .is_none_or(|d| self.maintenance.is_menu(d.detail("initialization")))
         {
             self.compatibility_ui(ui);
+        }
+        if self.chosen.is_none() || self.devices.is_empty() {
+            if ui.button("Verificar backup de câmera…").clicked() {
+                self.request("check_backup");
+                return;
+            }
+            let r = &self.maintenance.receipt;
+            if let Some(file) = r["file"].as_str() {
+                ui.colored_label(DARK_GREEN, "Integridade verificada");
+                ui.label(format!(
+                    "{} · Série {} · {} bytes",
+                    r["model"].as_str().unwrap_or("—"),
+                    r["serial"].as_str().unwrap_or("—"),
+                    r["size"]
+                ));
+                ui.add(egui::Label::new(file).wrap().selectable(true));
+                ui.add(
+                    egui::Label::new(r["sha256"].as_str().unwrap_or(""))
+                        .wrap()
+                        .selectable(true),
+                );
+            }
         }
         if self.devices.is_empty() {
             ui.label(
@@ -504,6 +598,52 @@ impl App {
                 ..Default::default()
             };
             return;
+        }
+        if action == 6 && !self.maintenance.review {
+            let form = &mut self.maintenance;
+            caption(ui,"Cópia local separada do inventário. Apenas a conta atual do Windows poderá abrir o arquivo protegido. Este piloto não restaura a câmera.");
+            if ui.button("Verificar cópia existente…").clicked() {
+                form.password.clear();
+                self.request("check_backup");
+                return;
+            }
+            if let Some(path) = form.receipt["file"].as_str() {
+                let r = &form.receipt;
+                ui.colored_label(DARK_GREEN, "Integridade verificada · SHA-256");
+                ui.label(format!(
+                    "{} · Série {} · Firmware {} · {} bytes",
+                    r["model"].as_str().unwrap_or("—"),
+                    r["serial"].as_str().unwrap_or("—"),
+                    r["firmware"].as_str().unwrap_or("—"),
+                    r["size"]
+                ));
+                ui.add(egui::Label::new(path).wrap().selectable(true));
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Copiar caminho").clicked() {
+                        ui.ctx().copy_text(path.into());
+                    }
+                    if ui.button("Copiar SHA-256").clicked() {
+                        ui.ctx()
+                            .copy_text(r["sha256"].as_str().unwrap_or("").into());
+                    }
+                });
+                if ui.button("Fechar comprovante").clicked() {
+                    form.receipt = Value::Null;
+                }
+                return;
+            }
+            ui.separator();
+            if d.onvif.is_empty() || init == "new" {
+                ui.label("É necessário um dispositivo inicializado com endereço ONVIF.");
+                return;
+            }
+            if !d.onvif.starts_with("https://") {
+                ui.colored_label(
+                    NEW_DEVICE,
+                    "HTTP sem criptografia. A configuração pode conter dados sensíveis.",
+                );
+                ui.checkbox(&mut form.allow_http, "Confirmo que esta rede é confiável");
+            }
         }
         if !self.maintenance.review {
             if action == 3 && !compact {
@@ -564,9 +704,20 @@ impl App {
                 3 if self.maintenance.ntp_active && self.maintenance.web()=>"NTP ativo. Para usar a hora manual, desative o NTP em Gerenciar NTP e consulte novamente.",
                 3 if self.maintenance.web()=>"A câmera receberá a hora local do PC. Confira se os fusos horários coincidem.",
                 3=>"A câmera passará ao modo manual e usará o horário UTC do PC.",
+                6=>"A câmera informou um endereço de exportação. A permissão de download será verificada ao criar a cópia. O arquivo .debackup será protegido pela conta atual do Windows.",
                 4=>"O vídeo e a conexão ficarão temporariamente indisponíveis durante o reinício.",
                 _=>"Confira o modelo e a revisão de hardware. Mantenha a alimentação até o fim da atualização.",
             });
+            if action == 6 {
+                let scheme = self.maintenance.reviewed["transport"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_ascii_uppercase();
+                ui.strong(format!("Download por {scheme} · até 16 MiB"));
+                if scheme == "HTTP" {
+                    ui.colored_label(NEW_DEVICE, "O conteúdo trafegará sem criptografia.");
+                }
+            }
             if ui.button("Voltar e revisar").clicked() {
                 self.maintenance.review = false;
                 return;
@@ -581,7 +732,15 @@ impl App {
                 }
                 allowed = !self.maintenance.web() && self.maintenance.disable_ntp;
             }
-            if primary(ui, "Confirmar operação", allowed) {
+            if primary(
+                ui,
+                if action == 6 {
+                    "Criar cópia protegida"
+                } else {
+                    "Confirmar operação"
+                },
+                allowed,
+            ) {
                 self.maintenance.review = false;
                 self.request(OPS[action]);
                 self.maintenance.password.clear();
@@ -701,7 +860,7 @@ impl App {
             caption(
                 ui,
                 if action == 1 {
-                    "Backup de configuração compatível com esta câmera"
+                    "Backup nativo compatível com a câmera. Não selecione arquivos .debackup do piloto."
                 } else {
                     "Firmware oficial para o modelo e a revisão de hardware"
                 },
