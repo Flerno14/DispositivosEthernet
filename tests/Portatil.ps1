@@ -1,4 +1,4 @@
-param([string]$Version='6.3.0',[ValidateSet('x64','x86')][string[]]$Arch=@('x64','x86'))
+param([string]$Version='6.3.1',[ValidateSet('x64','x86')][string[]]$Arch=@('x64','x86'))
 $ErrorActionPreference='Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+$') {throw 'Versão inválida.'}
 $old=$env:LOCALAPPDATA

@@ -134,6 +134,11 @@ pub(super) fn preparation_ui(ui: &mut egui::Ui) {
                 ui.label("Preparando o FFmpeg incorporado…");
             });
         }
+        Preparation::Done(Ok(())) => {
+            ui.horizontal(|ui| {
+                ui.label("FFmpeg incorporado pronto.");
+            });
+        }
         Preparation::Done(Err(e)) => {
             ui.colored_label(NEW_DEVICE, e);
             if ui.button("Verificar novamente").clicked() {

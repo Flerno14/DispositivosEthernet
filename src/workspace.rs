@@ -414,16 +414,13 @@ impl App {
         if width < THREE {
             if ready && self.connection().usable() {
                 let scope = if self.custom_range {
-                    "Faixa IPv4"
+                    format!("Faixa IPv4  ·  {} – {}", self.range_start, self.range_end)
                 } else {
-                    "Rede local"
+                    format!("Rede local  ·  {}", self.connection().ip)
                 };
-                egui::CollapsingHeader::new(format!(
-                    "Editar busca  ·  {scope}  ·  {}",
-                    self.connection().ip
-                ))
-                .id_salt("discovery-options")
-                .show(ui, |ui| self.filters_ui(ui));
+                egui::CollapsingHeader::new(format!("Editar busca  ·  {scope}"))
+                    .id_salt("discovery-options")
+                    .show(ui, |ui| self.filters_ui(ui));
             } else {
                 self.filters_ui(ui);
             }
@@ -456,6 +453,7 @@ impl App {
         self.search_ui(ui);
         self.organization_filters(ui);
         use device_list::StatusFilter::*;
+        let narrow_filters = ui.available_width() < 505.;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 5.;
             ui.selectable_value(&mut self.map_view, false, "Lista");
@@ -492,6 +490,9 @@ impl App {
                 } else {
                     "crescente"
                 };
+                if narrow_filters {
+                    ui.end_row();
+                }
                 egui::ComboBox::from_id_salt("order")
                     .width(180.)
                     .selected_text(format!("{name} · {direction}"))

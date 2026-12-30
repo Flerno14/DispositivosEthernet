@@ -228,9 +228,9 @@ impl App {
             let data=&self.review.diagnostics;
             if data.is_null(){return}
             ui.label(format!("{} · Interface {} bits · Motor {} bits · CLR {}",show(&data["when"]),data["uiBits"],data["bits"],show(&data["framework"])));
-            for (key,label) in [("utility","IP Utility Next"),("sdk","SDK Intelbras/Dahua")]{
+            for (key,label) in [("utility","IP Utility Next (opcional)"),("sdk","SDK incorporado Intelbras/Dahua")]{
                 let v=&data[key];
-                ui.colored_label(if v["ok"]==true{DARK_GREEN}else{NEW_DEVICE},format!("{label} · {} · {}",show(&v["version"]),show(&v["state"])));
+                ui.colored_label(if v["ok"]==true{DARK_GREEN}else if key=="utility"{SLATE}else{NEW_DEVICE},format!("{label} · {} · {}",show(&v["version"]),show(&v["state"])));
             }
             let host=&data["sdkHost"];
             ui.colored_label(if host["ok"]==true{DARK_GREEN}else{NEW_DEVICE},format!("NetSDK · {}",show(&host["state"])));

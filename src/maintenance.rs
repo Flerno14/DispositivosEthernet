@@ -382,18 +382,37 @@ impl App {
         if action == 0 && d.detail("initialization") == "ready" {
             caption(
                 ui,
-                "A câmera já está inicializada. Se foi restaurada, atualize a busca.",
+                "Câmera já inicializada. Escolha outra operação ou atualize a busca após uma restauração.",
             );
             return;
         }
-        if action == 0 && ui.button("Usar o assistente do IP Utility Next…").clicked() {
-            self.request("vendor_wizard");
-            return;
+        if action == 0 {
+            // Only an optional shortcut. CameraInit.Wizard verifies the executable before launch.
+            static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            let available = self.review.diagnostics["utility"]["ok"]
+                .as_bool()
+                .unwrap_or_else(|| {
+                    *FOUND.get_or_init(|| {
+                        ["ProgramFiles(x86)", "USERPROFILE"]
+                            .iter()
+                            .filter_map(std::env::var_os)
+                            .any(|root| {
+                                std::path::PathBuf::from(root)
+                                    .join("IP Utility")
+                                    .join("IP Utility.exe")
+                                    .is_file()
+                            })
+                    })
+                });
+            if available && ui.button("Abrir IP Utility Next (opcional)…").clicked() {
+                self.request("vendor_wizard");
+                return;
+            }
         }
         let form = &mut self.maintenance;
         if action == 0 {
             ui.label(
-                "Primeiro acesso da conta admin pelo SDK do IP Utility Next instalado neste PC.",
+                "Defina a senha inicial da conta admin. A inicialização usa o SDK incorporado.",
             );
             caption(ui, "Nova senha de admin");
         } else {

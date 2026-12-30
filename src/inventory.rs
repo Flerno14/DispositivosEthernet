@@ -471,20 +471,90 @@ pub(super) fn labels_ui(ui: &mut egui::Ui, d: &Device) {
         caption(ui, &parts.join(" · "));
     }
 }
-fn dropdown(ui: &mut egui::Ui, name: &str, selected: &mut String, values: &BTreeSet<String>) {
-    egui::ComboBox::from_id_salt(name)
-        .width(175.)
-        .selected_text(if selected.is_empty() {
-            name
-        } else {
-            selected.as_str()
-        })
-        .show_ui(ui, |ui| {
-            ui.selectable_value(selected, String::new(), name);
-            for v in values {
-                ui.selectable_value(selected, v.clone(), v);
-            }
+const FILTER_WIDTH: f32 = 175.;
+fn filter_pair(
+    ui: &mut egui::Ui,
+    client: &mut String,
+    group: &mut String,
+    clients: &BTreeSet<String>,
+    tags: &BTreeSet<String>,
+) {
+    let width = ui.available_width();
+    let gap = ui.spacing().item_spacing.x;
+    if width < 2. * FILTER_WIDTH + gap {
+        dropdown(ui, "Todos os clientes", client, clients, width);
+        dropdown(ui, "Todos os grupos", group, tags, width);
+    } else {
+        let w = ((width - gap) / 2.).floor().min(280.);
+        ui.horizontal(|ui| {
+            dropdown(ui, "Todos os clientes", client, clients, w);
+            dropdown(ui, "Todos os grupos", group, tags, w);
         });
+    }
+}
+
+fn inventory_filters(
+    ui: &mut egui::Ui,
+    inv: &mut Inventory,
+    clients: &BTreeSet<String>,
+    tags: &BTreeSet<String>,
+) {
+    let width = ui.available_width();
+    let gap = ui.spacing().item_spacing.x;
+    let inline = width >= 405. + 2. * FILTER_WIDTH + 2. * gap;
+    let search = |ui: &mut egui::Ui, query: &mut String| {
+        ui.add(
+            egui::TextEdit::singleline(query)
+                .hint_text("Apelido, IP, MAC, série, modelo, cliente ou local")
+                .desired_width(if inline { 385. } else { (width - 18.).max(1.) })
+                .margin(egui::Margin::symmetric(8, 7)),
+        );
+    };
+    if inline {
+        ui.horizontal(|ui| {
+            search(ui, &mut inv.query);
+            filter_pair(ui, &mut inv.client, &mut inv.group, clients, tags);
+        });
+    } else {
+        search(ui, &mut inv.query);
+        filter_pair(ui, &mut inv.client, &mut inv.group, clients, tags);
+    }
+}
+
+fn dropdown(
+    ui: &mut egui::Ui,
+    name: &str,
+    selected: &mut String,
+    values: &BTreeSet<String>,
+    width: f32,
+) {
+    let resp = ui
+        .allocate_ui_with_layout(
+            egui::vec2(width, ui.spacing().interact_size.y),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_width(width);
+                egui::ComboBox::from_id_salt(name)
+                    .width(width)
+                    .truncate()
+                    .selected_text(if selected.is_empty() {
+                        name
+                    } else {
+                        selected.as_str()
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(selected, String::new(), name);
+                        for v in values {
+                            ui.selectable_value(selected, v.clone(), v);
+                        }
+                    })
+                    .response
+            },
+        )
+        .inner;
+    if !selected.is_empty() {
+        resp.on_hover_text(selected.as_str());
+    }
 }
 fn options<'a>(
     rows: impl Iterator<Item = (&'a str, &'a str)>,
@@ -672,18 +742,22 @@ impl App {
             || !list.client.is_empty()
             || !list.group.is_empty()
         {
-            ui.horizontal_wrapped(|ui| {
-                dropdown(ui, "Todos os clientes", &mut list.client, &clients);
-                dropdown(ui, "Todos os grupos", &mut list.group, &tags);
-                if ui.button("Limpar organização").clicked() {
-                    list.client.clear();
-                    list.group.clear();
-                }
-            });
+            filter_pair(ui, &mut list.client, &mut list.group, &clients, &tags);
+            if (!list.client.is_empty() || !list.group.is_empty())
+                && ui.button("Limpar organização").clicked()
+            {
+                list.client.clear();
+                list.group.clear();
+            }
         }
     }
     pub(super) fn inventory_ui(&mut self, ui: &mut egui::Ui) {
-        heading(ui, "Inventário permanente");
+        if ui.ctx().screen_rect().height() < 540. {
+            ui.spacing_mut().item_spacing.y = 4.;
+            ui.heading("Inventário permanente");
+        } else {
+            heading(ui, "Inventário permanente");
+        }
         let inv = &mut self.inventory;
         if !inv.warning.is_empty() {
             ui.colored_label(Color32::DARK_RED, &inv.warning);
@@ -803,19 +877,12 @@ impl App {
                 ui.add_space(7.);
             }
         });
-        caption(ui,"Os dados são da última observação. Um endereço salvo não confirma que a câmera esteja conectada.");
+        caption(
+            ui,
+            "Dados da última leitura. Um IP salvo não confirma conexão atual.",
+        );
         card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let w = (ui.available_width() - 24.).clamp(150., 385.);
-                ui.add(
-                    egui::TextEdit::singleline(&mut inv.query)
-                        .hint_text("Apelido, IP, MAC, série, modelo, cliente ou local")
-                        .desired_width(w)
-                        .margin(egui::Margin::symmetric(8, 7)),
-                );
-                dropdown(ui, "Todos os clientes", &mut inv.client, &clients);
-                dropdown(ui, "Todos os grupos", &mut inv.group, &tags);
-            });
+            inventory_filters(ui, inv, &clients, &tags);
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .toggle_value(&mut inv.unassigned, "Sem cliente")
@@ -1097,6 +1164,45 @@ impl Inventory {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn filter_bounds_on_resize() {
+        use super::*;
+        let ctx = egui::Context::default();
+        navigation::style(&ctx);
+        let mut inv = Inventory::default();
+        inv.client = "Cliente com nome muito extenso ".repeat(4);
+        inv.group = "Câmeras do estacionamento ".repeat(4);
+        let clients = BTreeSet::from([inv.client.clone()]);
+        let groups = BTreeSet::from([inv.group.clone()]);
+        for width in [1240., 775., 771., 770., 480., 451., 358., 280., 820.] {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width + 16., 460.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        assert_eq!(ui.available_width(), width);
+                        let bounds = ui
+                            .scope(|ui| inventory_filters(ui, &mut inv, &clients, &groups))
+                            .response
+                            .rect;
+                        assert!(bounds.width() <= width + 1., "{width} {bounds:?}");
+                        if width < 771. {
+                            assert!(bounds.height() >= 62.);
+                        } else {
+                            assert!(bounds.height() < 50.);
+                        }
+                    });
+                },
+            );
+        }
+        assert_eq!(inv.client, clients.first().unwrap().as_str());
+        assert_eq!(inv.group, groups.first().unwrap().as_str());
+    }
     #[test]
     fn inventory_frame_timings() {
         for size in [32, 256, 1024] {

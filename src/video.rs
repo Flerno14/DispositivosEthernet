@@ -403,7 +403,9 @@ impl App {
                 });
                 ctx.request_repaint_after(Duration::from_millis(250));
             }else{
+                let compact=area.height()<540.;
                 egui::ScrollArea::vertical().max_height((area.height()-158.).max(140.)).show(ui,|ui|{
+                    if compact {ui.spacing_mut().item_spacing.y=4.;}
                     ui.horizontal_wrapped(|ui|{
                         if ui.selectable_value(&mut p.rtsp,false,"Painel web · CGI").changed(){p.notice.clear();}
                         if ui.selectable_value(&mut p.rtsp,true,"RTSP · H.264 / H.265").changed(){p.profile=p.profile.min(1);p.notice.clear();}
@@ -429,15 +431,17 @@ impl App {
                     if p.rtsp{
                         rtsp::preparation_ui(ui);
                         if let Err(reason)=rtsp::path(p){ui.colored_label(NEW_DEVICE,reason);}
-                        caption(ui,"Codec automático · TCP · sem áudio. Use em rede confiável. O RTSP não criptografa o vídeo.");
+                        caption(ui,"TCP · Codec automático · Sem áudio. O vídeo RTSP não é criptografado. Use uma rede confiável.");
                     }else{caption(ui,"Use o perfil configurado como MJPEG ou escolha Fotos para atualizações periódicas.");}
                     p.settings_ui(ui,path.as_deref());
                     self.vault.fill(ui,true,Some(&p.device),&mut p.user,&mut p.password,&mut p.notice);
                     ui.columns(2,|cols|{
                         caption(&mut cols[0],if p.rtsp{"Usuário de vídeo"}else{"Usuário do painel web"});
-                        cols[0].add(egui::TextEdit::singleline(&mut p.user).desired_width(f32::INFINITY));
+                        let user=cols[0].add(egui::TextEdit::singleline(&mut p.user).desired_width(f32::INFINITY));
+                        if user.gained_focus(){user.scroll_to_me(None);}
                         caption(&mut cols[1],"Senha");
-                        cols[1].add(egui::TextEdit::singleline(&mut p.password).password(true).desired_width(f32::INFINITY));
+                        let password=cols[1].add(egui::TextEdit::singleline(&mut p.password).password(true).desired_width(f32::INFINITY));
+                        if password.gained_focus(){password.scroll_to_me(None);}
                     });
 
                 });
