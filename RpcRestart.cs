@@ -244,12 +244,12 @@ internal sealed class RpcRestart {
                 if((now-first).TotalSeconds<20||(now-first).TotalSeconds>60)throw new InvalidDataException();
                 var b=rpc.Index(card,now);
                 bool advanced=Advanced(a,b,first);
-                if(!advanced)return new {ip=r.previous,card="pending"};
+                if(!advanced)return new {ip=r.previous,card="pending",cameraTime=Stamp(now)};
                 // Request only footage from the stable period and inside the indexed segment.
                 var start=b.end.AddSeconds(-14);
                 if(start<b.start)start=b.start;
-                if((b.end-start).TotalSeconds<5)return new {ip=r.previous,card="short",until=Stamp(b.end)};
-                return new {ip=r.previous,card="growing",until=Stamp(b.end),bytes=b.bytes,
+                if((b.end-start).TotalSeconds<5)return new {ip=r.previous,card="short",cameraTime=Stamp(now),until=Stamp(b.end)};
+                return new {ip=r.previous,card="growing",cameraTime=Stamp(now),until=Stamp(b.end),bytes=b.bytes,
                     from=start.ToString("yyyy_MM_dd_HH_mm_ss",Inv),to=b.end.ToString("yyyy_MM_dd_HH_mm_ss",Inv)};
             }catch{return new {ip=r.previous,card="unavailable"};}
         }finally{rpc.ReleaseMedia("global.logout",null);}

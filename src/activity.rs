@@ -105,6 +105,7 @@ fn action(op: &str) -> Option<&'static str> {
         "firmware" => "Envio de firmware",
         "sync_clock" => "Sincronismo da hora",
         "reboot" => "Reinício",
+        "health" => "Vídeo e cartão",
         "return_status" => "Retorno da câmera",
         "clock_review" => "Consulta do relógio",
         "maintenance_identity" => "Identificação da câmera",
@@ -528,6 +529,12 @@ impl App {
     }
 
     pub(super) fn receive(&mut self, reply: Reply) -> Result<(), String> {
+        if self.health.as_ref().is_some_and(|h| h.running())
+            && matches!(reply.op.as_str(), "return_status" | "media_check")
+        {
+            self.health_reply(reply);
+            return Ok(());
+        }
         if self.restart.is_some() && matches!(reply.op.as_str(), "return_status" | "media_check") {
             self.restart_reply(reply);
             return Ok(());
@@ -809,6 +816,12 @@ impl App {
                         SLATE
                     };
                     ui.colored_label(color, &e.result);
+                    if e.action == "Vídeo e cartão" {
+                        let target=health::match_device(&self.devices,&e.mac,&e.serial);
+                        if ui.add_enabled(target.is_some() && self.busy.is_empty(),egui::Button::new("Verificar novamente")).on_disabled_hover_text("Aguarde a operação ou atualize a busca para confirmar MAC e série.").clicked(){
+                            self.health=target.cloned().map(health::Check::new);
+                        }
+                    }
                 });
             }
             if shown == 0 {

@@ -7,6 +7,7 @@ mod device_list;
 mod favorites;
 mod inventory;
 use device_list::{DeviceList, SortBy};
+mod health;
 mod maintenance;
 mod navigation;
 mod profiles;
@@ -165,6 +166,7 @@ struct App {
     scanned_range: Option<(u32, u32)>,
     list: DeviceList,
     maintenance: maintenance::Form,
+    health: Option<health::Check>,
     restart_login: Option<(String, String)>,
     restart: Option<restart::Watch>,
     conflict_view: Option<String>,
@@ -238,6 +240,7 @@ impl App {
             scanned_range: None,
             list: Default::default(),
             maintenance: Default::default(),
+            health: None,
             restart_login: None,
             restart: None,
             conflict_view: None,
@@ -1505,7 +1508,16 @@ impl App {
                             ui.label(&self.info_status);
                         }
                     });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(
+                            self.busy.is_empty(),
+                            egui::Button::new("Verificar vídeo e cartão"),
+                        )
+                        .clicked()
+                    {
+                        self.health = Some(health::Check::new(d.clone()));
+                    }
                     if ui.button("Consultar novamente").clicked() {
                         self.info_ready = false;
                         self.info_status.clear();
@@ -2357,6 +2369,7 @@ impl eframe::App for App {
             && self.conflict_view.is_none()
             && self.details.is_none()
             && self.preview.is_none()
+            && self.health.is_none()
             && self.mosaic.is_none()
             && !self.batch.locked()
             && self.last_poll.elapsed() > Duration::from_secs(3)
@@ -2493,9 +2506,13 @@ impl eframe::App for App {
                         });
                     });
             });
-        self.device_modal(ctx);
-        self.mosaic_ui(ctx);
-        self.preview_ui(ctx);
+        if self.health.is_some() {
+            self.health_ui(ctx);
+        } else {
+            self.device_modal(ctx);
+            self.mosaic_ui(ctx);
+            self.preview_ui(ctx);
+        }
         if self.confirm {
             egui::Modal::new(egui::Id::new("confirm")).show(ctx, |ui| {
                 ui.set_width((ctx.screen_rect().width()-60.).clamp(275.,530.));

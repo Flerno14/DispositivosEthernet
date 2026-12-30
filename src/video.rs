@@ -465,6 +465,9 @@ impl App {
                 ui.heading(if p.small{"Vídeo · Mosaico"}else{"Vídeo"});ui.strong(&p.device.ip);ui.add(egui::Label::new(RichText::new(&p.device.model).color(SLATE)).truncate()).on_hover_text(&p.device.model);
             });
             ui.separator();
+            if !p.small && p.stream.is_none() && ui.add_enabled(self.busy.is_empty(),egui::Button::new("Verificar vídeo e cartão")).clicked(){
+                self.health=Some(health::Check::new(p.device.clone()));
+            }
             if p.stream.is_some(){
                 let size=egui::vec2(width,(width*0.62).min(area.height()-185.).max(120.));
                 let (rect,_)=ui.allocate_exact_size(size,egui::Sense::hover());
@@ -490,7 +493,7 @@ impl App {
             }else{
                 let compact=area.height()<540.;
                 let mut submit=false;
-                egui::ScrollArea::vertical().max_height((area.height()-if p.notice.is_empty(){158.}else{196.}).max(140.)).show(ui,|ui|{
+                egui::ScrollArea::vertical().max_height((area.height()-if p.notice.is_empty(){192.}else{230.}).max(140.)).show(ui,|ui|{
                     if compact {ui.spacing_mut().item_spacing.y=4.;}
                     ui.horizontal_wrapped(|ui|{
                         if ui.selectable_value(&mut p.rtsp,false,"Painel web · CGI").changed(){p.notice.clear();}
