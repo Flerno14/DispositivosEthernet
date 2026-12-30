@@ -4,6 +4,7 @@ use super::*;
 pub(super) struct Form {
     action: usize,
     pub(super) allow_http: bool,
+    pub(super) sdk_backup: bool,
     pub(super) receipt: Value,
     picked: bool,
     browse: bool,
@@ -54,8 +55,8 @@ impl Form {
         }
         if self.action == 6
             && (d.detail("initialization") == "new"
-                || d.onvif.is_empty()
-                || (!d.onvif.starts_with("https://") && !self.allow_http))
+                || self.endpoint(d).is_empty()
+                || (!self.endpoint(d).starts_with("https://") && !self.allow_http))
         {
             return false;
         }
@@ -63,9 +64,36 @@ impl Form {
             && !self.password.is_empty()
             && (!self.needs_file() || !self.file.trim().is_empty())
     }
+    pub(super) fn endpoint<'a>(&self, d: &'a Device) -> &'a str {
+        if self.web() {
+            &d.web
+        } else {
+            &d.onvif
+        }
+    }
+    pub(super) fn backup_method(&self) -> &'static str {
+        if self.sdk_backup {
+            "SDK"
+        } else if self.web() {
+            "CGI"
+        } else {
+            "ONVIF"
+        }
+    }
+    pub(super) fn service_port(&self, d: &Device) -> u16 {
+        if self.sdk_backup {
+            d.detail("port")
+                .parse::<u16>()
+                .ok()
+                .filter(|p| *p > 0)
+                .unwrap_or(37777)
+        } else {
+            0
+        }
+    }
     fn next_label(&self) -> &'static str {
         if self.action == 6 {
-            "Verificar suporte"
+            "Revisar backup"
         } else if self.action == 5 {
             "Consultar NTP"
         } else {
@@ -83,7 +111,7 @@ impl Form {
         }
     }
     pub(super) fn web(&self) -> bool {
-        self.action == 5 || (matches!(self.action, 3 | 4) && !self.onvif)
+        self.action == 5 || (matches!(self.action, 3 | 4 | 6) && !self.onvif)
     }
     pub(super) fn load_ntp(&mut self, v: &Value) -> Result<(), String> {
         self.enabled = v["enabled"].as_bool().ok_or("Modo NTP ausente.")?;
@@ -244,7 +272,7 @@ fn operation_menu(ui: &mut egui::Ui, init: &str) -> Option<usize> {
     if ui
         .add_sized(
             [ui.available_width(), 32.],
-            egui::Button::new("Criar backup da câmera · ONVIF · Piloto"),
+            egui::Button::new("Criar backup da câmera · CGI, SDK ou ONVIF"),
         )
         .clicked()
     {
@@ -287,6 +315,11 @@ mod tests {
     }
     #[test]
     fn backup_requires_explicit_review_and_identity() {
+        for method in ["CGI", "SDK", "ONVIF"] {
+            check_backup_review(method);
+        }
+    }
+    fn check_backup_review(method: &str) {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut a = App::with_bridge(Bridge {
             tx,
@@ -295,6 +328,9 @@ mod tests {
         a.devices=serde_json::from_value(json!([{"ip":"192.0.2.3","mac":"02-00-00-00-00-03","source":"SDK","onvif":"http://192.0.2.3/onvif","web":"http://192.0.2.3","info":{"serial":"S"},"model":"M","outside":false}])).unwrap();
         a.select_device(0);
         a.maintenance = Form::selected(6);
+        assert!(a.maintenance.web());
+        a.maintenance.onvif = method == "ONVIF";
+        a.maintenance.sdk_backup = method == "SDK";
         a.maintenance.user = "test".into();
         a.maintenance.password = "demo".into();
         assert!(!a.maintenance.ready_for_review(&a.devices[0]));
@@ -306,7 +342,9 @@ mod tests {
         a.review_maintenance();
         let req = rx.try_recv().unwrap();
         assert_eq!(req["op"], "backup_review");
-        assert_eq!(req["mode"], "onvif");
+        assert_eq!(req["mode"], if method == "ONVIF" { "onvif" } else { "web" });
+        assert_eq!(req["sdkBackup"], method == "SDK");
+        assert_eq!(req["backupPort"], if method == "SDK" { 37777 } else { 0 });
         let data = json!({"ip":"192.0.2.3","serial":"S","model":"M","hardware":"H","firmware":"F","transport":"http"});
         a.receive(Reply {
             op: "backup_review".into(),
@@ -314,6 +352,12 @@ mod tests {
         })
         .unwrap();
         assert!(a.maintenance.review && rx.try_recv().is_err());
+        if method != "ONVIF" {
+            a.maintenance.sdk_backup = method != "SDK";
+            a.request("camera_backup");
+            assert!(rx.try_recv().is_err());
+            a.maintenance.sdk_backup = method == "SDK";
+        }
         a.devices[0].mac = "02-00-00-00-00-04".into();
         a.request("camera_backup");
         assert!(rx.try_recv().is_err());
@@ -609,7 +653,13 @@ impl App {
             }
             if let Some(path) = form.receipt["file"].as_str() {
                 let r = &form.receipt;
-                ui.colored_label(DARK_GREEN, "Integridade verificada · SHA-256");
+                ui.colored_label(
+                    DARK_GREEN,
+                    format!(
+                        "Integridade verificada · SHA-256 · {}",
+                        r["method"].as_str().unwrap_or("Cópia local")
+                    ),
+                );
                 ui.label(format!(
                     "{} · Série {} · Firmware {} · {} bytes",
                     r["model"].as_str().unwrap_or("—"),
@@ -633,11 +683,29 @@ impl App {
                 return;
             }
             ui.separator();
-            if d.onvif.is_empty() || init == "new" {
-                ui.label("É necessário um dispositivo inicializado com endereço ONVIF.");
+            let mut method = form.backup_method();
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut method, "CGI", "Painel web (CGI)");
+                ui.selectable_value(&mut method, "SDK", "SDK Intelbras/Dahua");
+                ui.selectable_value(&mut method, "ONVIF", "ONVIF");
+            });
+            if method != form.backup_method() {
+                *form = Form {
+                    action: 6,
+                    picked: true,
+                    onvif: method == "ONVIF",
+                    sdk_backup: method == "SDK",
+                    ..Default::default()
+                };
+            }
+            if form.sdk_backup {
+                caption(ui,&format!("Acesso pelo painel web e exportação pelo SDK na porta {}. A série deve coincidir.",form.service_port(d)));
+            }
+            if form.endpoint(d).is_empty() || init == "new" {
+                ui.label("Verifique a inicialização e o endereço do protocolo escolhido.");
                 return;
             }
-            if !d.onvif.starts_with("https://") {
+            if !form.endpoint(d).starts_with("https://") {
                 ui.colored_label(
                     NEW_DEVICE,
                     "HTTP sem criptografia. A configuração pode conter dados sensíveis.",
@@ -704,6 +772,7 @@ impl App {
                 3 if self.maintenance.ntp_active && self.maintenance.web()=>"NTP ativo. Para usar a hora manual, desative o NTP em Gerenciar NTP e consulte novamente.",
                 3 if self.maintenance.web()=>"A câmera receberá a hora local do PC. Confira se os fusos horários coincidem.",
                 3=>"A câmera passará ao modo manual e usará o horário UTC do PC.",
+                6 if self.maintenance.web()=>"Identidade confirmada pelo painel. A exportação e a permissão serão verificadas ao criar a cópia protegida.",
                 6=>"A câmera informou um endereço de exportação. A permissão de download será verificada ao criar a cópia. O arquivo .debackup será protegido pela conta atual do Windows.",
                 4=>"O vídeo e a conexão ficarão temporariamente indisponíveis durante o reinício.",
                 _=>"Confira o modelo e a revisão de hardware. Mantenha a alimentação até o fim da atualização.",
@@ -713,9 +782,19 @@ impl App {
                     .as_str()
                     .unwrap_or("")
                     .to_ascii_uppercase();
-                ui.strong(format!("Download por {scheme} · até 16 MiB"));
+                if self.maintenance.sdk_backup {
+                    ui.strong(format!(
+                        "Identificação por {scheme} · SDK na porta {} · até 16 MiB",
+                        self.maintenance.service_port(d)
+                    ));
+                } else {
+                    ui.strong(format!(
+                        "{} · Download por {scheme} · até 16 MiB",
+                        self.maintenance.backup_method()
+                    ));
+                }
                 if scheme == "HTTP" {
-                    ui.colored_label(NEW_DEVICE, "O conteúdo trafegará sem criptografia.");
+                    ui.colored_label(NEW_DEVICE, "O tráfego HTTP não é criptografado.");
                 }
             }
             if ui.button("Voltar e revisar").clicked() {

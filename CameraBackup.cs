@@ -33,7 +33,7 @@ internal static class CameraBackup {
     static XElement Query(Request r,IPAddress local,Uri endpoint,string operation){
         try{return Net.Call(local,endpoint,r.user,r.password,new XElement(Net.D+operation));}
         catch(Exception e){
-            if(e.Message.StartsWith("Acesso negado"))throw new Exception("Acesso negado. Confira a conta ONVIF, a permissão e o horário da câmera.");
+            if(e.Message.StartsWith("Acesso negado") || e.Message.IndexOf("not authorized",StringComparison.OrdinalIgnoreCase)>=0 || e.Message.IndexOf("invalid username",StringComparison.OrdinalIgnoreCase)>=0)throw new Exception("Acesso negado. Confira a conta ONVIF, a permissão e o horário da câmera.");
             throw new Exception("Não foi possível consultar "+operation+". Confira conexão, permissão e suporte ONVIF do modelo.");
         }
     }
@@ -41,22 +41,23 @@ internal static class CameraBackup {
         return ExportTo(r,local,endpoint,Folder);
     }
     internal static object ExportTo(Request r,IPAddress local,Uri endpoint,string folder){
-        if(r.mode!="onvif" || r.previous!=endpoint.Host || String.IsNullOrEmpty(r.password) || String.IsNullOrWhiteSpace(r.user))
-            throw new Exception("Confira o endereço selecionado e a conta ONVIF.");
+        bool web=r.mode=="web";
+        if((!web && (r.mode!="onvif" || r.sdkBackup)) || r.previous!=endpoint.Host || String.IsNullOrEmpty(r.password) || String.IsNullOrWhiteSpace(r.user))
+            throw new Exception("Confira o endereço selecionado e a conta da câmera.");
         if(endpoint.Scheme=="http"&&!r.allowHttp)throw new Exception("Confirme o uso de HTTP na rede confiável.");
-        var device=Query(r,local,endpoint,"GetDeviceInformation");
+        var device=web?WebCamera.BackupIdentity(local,endpoint,r):Query(r,local,endpoint,"GetDeviceInformation");
         string serial=Field(device,"SerialNumber"),model=Field(device,"Model"),hardware=Field(device,"HardwareId"),firmware=Field(device,"FirmwareVersion");
         if(model==""||serial==""||(!String.IsNullOrWhiteSpace(r.serial)&&!String.Equals(serial,r.serial.Trim(),StringComparison.OrdinalIgnoreCase)))
             throw new Exception("Modelo ou série ausente ou divergente. Repita a busca.");
         bool review=r.op=="backup_review";
         if(!review && (r.op!="camera_backup" || serial!=r.serial || model!=r.reviewedModel || hardware!=r.reviewedHardware || firmware!=r.reviewedFirmware))
             throw new Exception("A identificação mudou. Consulte novamente antes de criar a cópia.");
-        var uris=Query(r,local,endpoint,"GetSystemUris");
-        var target=Target(endpoint,(string)uris.Element(Net.D+"SystemBackupUri"));
+        var target=web?new Uri(endpoint,"/cgi-bin/Config.backup?action=All"):
+            Target(endpoint,(string)Query(r,local,endpoint,"GetSystemUris").Element(Net.D+"SystemBackupUri"));
         if(review)return new {ip=endpoint.Host,model,serial,hardware,firmware,transport=target.Scheme};
         if(target.Scheme!=r.backupTransport)throw new Exception("Protocolo alterado. Revise novamente.");
-        byte[] payload=Download(r,local,target);
-        try{return Save(folder,model,serial,hardware,firmware,payload);}
+        byte[] payload=r.sdkBackup?CameraInit.ExportSettings(r,serial):Download(r,local,target);
+        try{return Save(folder,model,serial,hardware,firmware,payload,r.sdkBackup?"SDK":web?"CGI":"ONVIF");}
         catch(Exception){throw new Exception("Falha ao proteger ou verificar a cópia. Confira a conta do Windows, permissões e espaço em disco.");}
         finally{Array.Clear(payload,0,payload.Length);}
     }
@@ -70,17 +71,23 @@ internal static class CameraBackup {
         try{
             using(var response=(HttpWebResponse)req.GetResponse()){
                 if(response.StatusCode!=HttpStatusCode.OK)throw new Exception("Download incompleto ou redirecionado. Nenhuma cópia salva.");
-                using(var s=response.GetResponseStream())return ReadBinary(s,response.ContentLength,response.ContentType);
+                using(var s=response.GetResponseStream()){
+                    var data=ReadBinary(s,response.ContentLength,response.ContentType,r.mode=="web");
+                    if(r.mode=="web" && data.Length<32)throw new Exception("Resposta CGI curta demais para uma configuração. Tente o SDK.");
+                    return data;
+                }
             }
         }catch(WebException e){
             using(var response=e.Response as HttpWebResponse){
+                if(r.mode=="web" && response!=null && (int)response.StatusCode!=401 && (int)response.StatusCode!=403)
+                    throw new Exception("Exportação CGI indisponível (HTTP "+(int)response.StatusCode+"). Tente o SDK.");
                 if(response!=null && ((int)response.StatusCode==401||(int)response.StatusCode==403))
                     throw new Exception("A conta não tem permissão para baixar a configuração.");
             }
             throw new Exception("Não foi possível baixar a configuração. Confira conexão, certificado e permissão.");
         }catch(IOException){throw new Exception("Download interrompido. Nenhuma cópia salva.");}
     }
-    internal static byte[] ReadBinary(Stream stream,long length,string type){
+    internal static byte[] ReadBinary(Stream stream,long length,string type,bool cgi=false){
         string mime=(type??"").Split(';')[0].Trim().ToLowerInvariant();
         if(mime!="application/octet-stream" && mime!="application/zip" && mime!="application/x-gzip" && mime!="application/gzip" && mime!="application/x-binary")
             throw new Exception("O modelo não retornou um formato binário aceito pelo piloto.");
@@ -94,21 +101,61 @@ internal static class CameraBackup {
             }
             if(buffer.Length==0 || (length>=0&&length!=buffer.Length))throw new Exception("Cópia vazia ou incompleta.");
             var head=Encoding.UTF8.GetString(buffer.GetBuffer(),0,(int)Math.Min(buffer.Length,512)).TrimStart('\uFEFF',' ','\r','\n','\t');
-            if(head.StartsWith("<")||head.StartsWith("{")||head.StartsWith("["))throw new Exception("Resposta incompatível com o backup binário.");
+            if(head.StartsWith("Error",StringComparison.OrdinalIgnoreCase)||head.StartsWith("<")||head.StartsWith("{")||head.StartsWith("[")){
+                string kind=head.StartsWith("<")?"XML/HTML":head.StartsWith("Error",StringComparison.OrdinalIgnoreCase)?"erro":"JSON";
+                if(cgi && kind=="JSON" && buffer.Length>=1024){
+                    string text=Encoding.UTF8.GetString(buffer.GetBuffer(),0,(int)buffer.Length).TrimStart('\uFEFF').TrimEnd('\0',' ','\n','\r','\t');
+                    int sections=0;
+                    foreach(string name in new[]{"General","Network","Encode","VideoInOptions","Locales","NTP","VideoWidget","MotionDetect","VideoColor","Record","Alarm","Storage","Account"})
+                        if(text.Contains("\""+name+"\""))sections++;
+                    string shape=text.StartsWith("[")?"lista":"objeto";
+                    try{
+                        var parser=new System.Web.Script.Serialization.JavaScriptSerializer{MaxJsonLength=Limit,RecursionLimit=64};
+                        var decoded=parser.DeserializeObject(text);
+                        var map=decoded as System.Collections.IDictionary;
+                        var list=decoded as object[];
+                        if(map!=null)shape+=" com "+map.Count+" campos";
+                        if(list!=null)shape+=" com "+list.Length+" itens";
+                        if((map!=null && !map.Contains("error") && !map.Contains("Error")) || list!=null){
+                            var found=new System.Collections.Generic.HashSet<string>();
+                            FindSections(decoded,found,0);
+                            if(found.Count>=3)return buffer.ToArray();
+                        }
+                    }catch(ArgumentException){shape+=" fora do padrão";}catch(InvalidOperationException){shape+=" fora do padrão";}
+                    kind+=" ("+shape+", "+sections+" marcadores)";
+                }
+                throw new Exception("Resposta "+kind+" sem configuração reconhecida ("+buffer.Length+" bytes). Nenhum arquivo salvo."+(cgi?" Tente o SDK.":""));
+            }
             return buffer.ToArray();
         }
     }
+    static void FindSections(object node,System.Collections.Generic.HashSet<string> found,int depth){
+        if(depth>8 || found.Count>=3)return;
+        var fields=node as System.Collections.IDictionary;
+        if(fields!=null){
+            foreach(System.Collections.DictionaryEntry field in fields){
+                var key=field.Key as string;
+                if(key=="name" || key=="Name")key=field.Value as string;
+                else if(!(field.Value is System.Collections.IDictionary || field.Value is object[]))continue;
+                switch(key){
+                    case "General":case "Network":case "Encode":case "VideoInOptions":case "Locales":case "NTP":case "VideoWidget":case "MotionDetect":case "VideoColor":case "Record":case "Alarm":case "Storage":case "Account":
+                        found.Add(key);break;
+                }
+                FindSections(field.Value,found,depth+1);
+            }
+        }else if(node is object[])foreach(var item in (object[])node)FindSections(item,found,depth+1);
+    }
     static string Hash(byte[] data){using(var h=SHA256.Create())return BitConverter.ToString(h.ComputeHash(data)).Replace("-","");}
-    internal static object Save(string folder,string model,string serial,string hardware,string firmware,byte[] payload){
+    internal static object Save(string folder,string model,string serial,string hardware,string firmware,byte[] payload,string method="ONVIF"){
         if(payload.Length==0||payload.Length>Limit)throw new InvalidDataException();
         Directory.CreateDirectory(folder);
-        string dest=Path.Combine(folder,"Camera-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")+".debackup");
+        string dest=Path.Combine(folder,"Camera-"+method+"-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")+".debackup");
         string tmp=dest+".part";
         try{
             using(var mem=new MemoryStream()){
                 var w=new BinaryWriter(mem,Encoding.UTF8);
                 foreach(string v in new[]{model,serial,hardware,firmware,DateTime.UtcNow.ToString("o"),Hash(payload)})w.Write(v);
-                w.Write(payload.Length);w.Write(payload);w.Flush();
+                w.Write(payload.Length);w.Write(payload);w.Write(method);w.Flush();
                 var raw=mem.ToArray();
                 try{
                     var sealedBytes=ProtectedData.Protect(raw,Magic,DataProtectionScope.CurrentUser);
@@ -132,9 +179,11 @@ internal static class CameraBackup {
             using(var reader=new BinaryReader(new MemoryStream(raw))){
                 string model=reader.ReadString(),serial=reader.ReadString(),hardware=reader.ReadString(),firmware=reader.ReadString(),created=reader.ReadString(),sha256=reader.ReadString();
                 int size=reader.ReadInt32();
-                if(size<1||size>Limit||reader.BaseStream.Length-reader.BaseStream.Position!=size||
+                if(size<1||size>Limit||reader.BaseStream.Length-reader.BaseStream.Position<size||
                     (expected!=null&&expected!=sha256)||Hash(reader.ReadBytes(size))!=sha256)throw new InvalidDataException();
-                return new {file=display,model,serial,hardware,firmware,created,sha256,size};
+                var method=reader.BaseStream.Position==reader.BaseStream.Length?"ONVIF":reader.ReadString();
+                if(reader.BaseStream.Position!=reader.BaseStream.Length || (method!="ONVIF" && method!="CGI" && method!="SDK"))throw new InvalidDataException();
+                return new {file=display,model,serial,hardware,firmware,created,sha256,size,method};
             }
         }finally{Array.Clear(raw,0,raw.Length);}
     }
@@ -151,3 +200,4 @@ internal static class CameraBackup {
         try{return Verify(path,path,null);}catch{throw new Exception("Cópia inválida, alterada ou inacessível com a conta atual do Windows.");}
     }
 }
+

@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Xml.Linq;
 using System.Net;
 using System.Text.RegularExpressions;
 
@@ -41,6 +42,20 @@ internal static partial class WebCamera {
         if(!DateTime.TryParseExact(Field(text,"result"),"yyyy-M-d H:m:s",CultureInfo.InvariantCulture,DateTimeStyles.None,out value))
             throw new Exception("A câmera não informou a hora local pelo CGI.");
         return value;
+    }
+    internal static XElement BackupIdentity(IPAddress local,Uri endpoint,Request r){
+        var login=new NetworkCredential(r.user,r.password);
+        bool authenticated=false;
+        var info=Request(local,endpoint,login,"action=getSystemInfo","magicBox",()=>authenticated=true);
+        if(!authenticated)throw new Exception("O painel não confirmou a autenticação CGI.");
+        var fw=Request(local,endpoint,login,"action=getSoftwareVersion","magicBox");
+        var version=Field(fw,"version");
+        if(version=="")throw new Exception("O painel não informou a versão do firmware.");
+        return new XElement("Device",
+            new XElement(Net.D+"Model",Field(info,"deviceType")),
+            new XElement(Net.D+"SerialNumber",Field(info,"serialNumber")),
+            new XElement(Net.D+"HardwareId",Field(info,"hardwareVersion")),
+            new XElement(Net.D+"FirmwareVersion",version));
     }
     internal static object SystemAction(IPAddress local,Uri endpoint,Request r) {
         if(String.IsNullOrEmpty(r.password) || r.previous!=endpoint.Host)

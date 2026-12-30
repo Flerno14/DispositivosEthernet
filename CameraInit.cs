@@ -115,6 +115,35 @@ internal static class CameraInit {
         if(library==IntPtr.Zero || !CLIENT_Init(IntPtr.Zero,IntPtr.Zero))
             throw new Exception("Falha ao iniciar o SDK de "+(IntPtr.Size*8)+" bits.");
     }
+    [DllImport(Sdk,CharSet=CharSet.Ansi,ExactSpelling=true)]
+    static extern IntPtr CLIENT_LoginEx2(string ip,ushort port,string user,string password,int mode,IntPtr extra,[Out] byte[] device,out int error);
+    [DllImport(Sdk)] static extern bool CLIENT_Logout(IntPtr session);
+    [DllImport(Sdk)] static extern bool CLIENT_ExportConfigFileJson(IntPtr session,[Out] byte[] buffer,int capacity,out int length,IntPtr extra,int wait);
+    internal static byte[] ExportSettings(Request r,string serial){
+        if(r.backupPort<1||r.backupPort>65535||r.user.Contains("\0")||r.password.Contains("\0")||
+           Encoding.UTF8.GetByteCount(r.user)>=64||Encoding.UTF8.GetByteCount(r.password)>=64)
+            throw new Exception("Confira porta de serviço e tamanho da conta SDK.");
+        OpenSdk();
+        IntPtr session=IntPtr.Zero;
+        try{
+            // NET_DEVICEINFO_Ex starts with sSerialNumber[DH_SERIALNO_LEN].
+            var device=new byte[1024];int error;
+            session=CLIENT_LoginEx2(r.previous,(ushort)r.backupPort,r.user,r.password,0,IntPtr.Zero,device,out error);
+            if(session==IntPtr.Zero)throw new Exception("O SDK não confirmou o acesso. Confira conta e porta de serviço. Código "+error+".");
+            try{
+                var sn=Encoding.ASCII.GetString(device,0,48).Split('\0')[0].Trim();
+                if(!String.Equals(sn,serial,StringComparison.OrdinalIgnoreCase))throw new Exception("A série lida pelo SDK diverge do painel. Exportação cancelada.");
+                var buffer=new byte[CameraBackup.Limit];
+                try{
+                    int size;
+                    if(!CLIENT_ExportConfigFileJson(session,buffer,buffer.Length,out size,IntPtr.Zero,25000))
+                        throw new Exception("O SDK não exportou a configuração. Confira suporte e permissão. Código "+CLIENT_GetLastError().ToString("X8")+".");
+                    if(size<32||size>=buffer.Length)throw new Exception("Tamanho inválido ou limite de 16 MiB atingido pelo SDK.");
+                    var result=new byte[size];Buffer.BlockCopy(buffer,0,result,0,size);return result;
+                }finally{Array.Clear(buffer,0,buffer.Length);}
+            }finally{CLIENT_Logout(session);}
+        }finally{CLIENT_Cleanup();}
+    }
     internal static void Activate(Input r) {
         OpenSdk();
         try {

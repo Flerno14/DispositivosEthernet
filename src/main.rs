@@ -488,23 +488,26 @@ impl App {
             if matches!(op, "backup_review" | "camera_backup") {
                 let f = &self.maintenance;
                 if f.view().0 != 6
-                    || web
-                    || device.onvif.is_empty()
-                    || (!device.onvif.starts_with("https://") && !f.allow_http)
+                    || f.endpoint(device).is_empty()
+                    || (!f.endpoint(device).starts_with("https://") && !f.allow_http)
                 {
                     self.error = true;
                     self.status =
-                        "Confira o acesso ONVIF e o transporte antes de continuar.".into();
+                        "Confira o acesso da câmera e o transporte antes de continuar.".into();
                     return;
                 }
                 req["allowHttp"] = json!(f.allow_http);
+                req["sdkBackup"] = json!(f.sdk_backup);
+                req["backupPort"] = json!(f.service_port(device));
                 if op == "camera_backup" {
                     let v = &f.reviewed;
                     if v["ip"] != device.ip
                         || v["serial"] != f.serial
                         || f.serial.trim().is_empty()
                         || different_serial(&f.serial, device.detail("serial"))
-                        || v["url"] != device.onvif
+                        || v["url"] != f.endpoint(device)
+                        || v["method"] != f.backup_method()
+                        || v["backupPort"] != f.service_port(device)
                         || v["mac"] != device.mac
                         || !matches!(v["transport"].as_str(), Some("http" | "https"))
                     {
@@ -743,7 +746,7 @@ impl App {
             "pick_file" => "Selecionando arquivo…",
             "initialize" => "Inicializando a conta admin…",
             "restore" => "Enviando o backup de configuração…",
-            "backup_review" => "Consultando suporte ao backup ONVIF…",
+            "backup_review" => "Conferindo a identidade da câmera…",
             "camera_backup" => "Baixando e verificando a cópia protegida…",
             "check_backup" => "Verificando arquivo local…",
             "firmware" => "Enviando firmware. Mantenha a câmera ligada…",
@@ -1225,7 +1228,11 @@ impl App {
                             }
                             self.maintenance.reviewed = data.clone();
                             self.maintenance.reviewed["mac"] = json!(d.mac);
-                            self.maintenance.reviewed["url"] = json!(d.onvif);
+                            self.maintenance.reviewed["url"] = json!(self.maintenance.endpoint(d));
+                            self.maintenance.reviewed["method"] =
+                                json!(self.maintenance.backup_method());
+                            self.maintenance.reviewed["backupPort"] =
+                                json!(self.maintenance.service_port(d));
                         }
                         if op == "ntp_review" {
                             self.maintenance.load_ntp(&data["ntp"])?;

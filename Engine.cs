@@ -9,7 +9,8 @@ using System.Xml.Linq;
 
 internal sealed class Request {
     public string op, adapter, local, url, mode, user, password, token, address, range, file, mac, email, serial, previous, panel, onvif, gateway, oldGateway;
-    public bool progress, allowHttp;
+    public bool progress, allowHttp, sdkBackup;
+    public int backupPort;
     public string[] conflicts, occupied;
     public string backupTransport, fileHash, reviewedModel, reviewedHardware, reviewedFirmware;
     internal void CheckDestination(){

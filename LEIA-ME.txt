@@ -1,12 +1,15 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.10.0 • Windows
+Versão 6.11.0 • Windows
 
 Piloto de backup da configuração da câmera
 • Selecione a câmera em Manutenção → Criar backup da câmera. Este recurso é independente do backup do inventário e não altera a configuração da câmera.
-• Informe uma conta ONVIF autorizada. Em HTTP, use apenas uma rede de confiança e confirme o aviso. Mesmo sem enviar a senha em texto aberto, a configuração transferida por HTTP pode expor segredos. Prefira HTTPS com certificado válido.
-• Verificar suporte consulta GetDeviceInformation e GetSystemUris. A disponibilidade depende do modelo, firmware e conta. A câmera precisa fornecer SystemBackupUri. A permissão efetiva de download pode ser recusada mesmo após a consulta.
-• Revise IP, modelo, série, firmware e transporte. Criar cópia protegida repete a consulta, confere a identidade e baixa somente do mesmo IP, sem redirecionamento. O piloto aceita conteúdo binário de até 16 MiB. Não há suporte ao método antigo GetSystemBackup, a portais web ou a formatos de texto.
+• O padrão é Painel web (CGI). Use a conta do painel com permissão de manutenção. A disponibilidade depende da câmera e do firmware. O CGI solicita Config.backup e rejeita páginas, erros e respostas JSON sem seções de configuração reconhecidas.
+• A validação do JSON examina a estrutura e exige três seções conhecidas. A cópia preserva os bytes originais, inclusive quando há caracteres fora de UTF-8. Os tamanhos dos backups por CGI e SDK podem ser diferentes.
+• Para SDK Intelbras/Dahua, use a mesma conta. O aplicativo identifica a câmera pelo painel web e compara a série com a retornada pelo SDK na porta de serviço descoberta (padrão 37777). A transferência usa o SDK. Nenhuma falha provoca troca automática de método.
+• ONVIF requer uma conta ONVIF e SystemBackupUri. Não há suporte ao método antigo GetSystemBackup.
+• Revise IP, modelo, série, firmware e método antes de criar a cópia. A revisão não garante permissão para exportar. Limite de 16 MiB. Use uma rede confiável. HTTP não cifra o tráfego e a configuração pode conter segredos. Prefira HTTPS com certificado válido para o painel. Isso não garante criptografia do tráfego SDK.
+• Esta versão também verifica cópias ONVIF da 6.10.0. Use a versão 6.11.0 ou superior para abrir os novos arquivos.
 • A cópia .debackup contém a configuração nativa, identificação e SHA-256 protegidos por DPAPI para a conta atual do Windows. Pasta local em %LOCALAPPDATA%\DispositivosEthernet\BackupsCameras. A cópia passa por releitura antes da publicação. Não conte com acesso em outro computador ou após perder o perfil do Windows.
 • Verificar cópia existente permite conferir integridade sem transmitir o conteúdo à câmera. Sem dispositivos, use Verificar backup de câmera em Manutenção. Os metadados identificam a origem do arquivo, mesmo se outra câmera estiver selecionada.
 • A integridade local não comprova restauração. O piloto não oferece extração nem restauração de .debackup. Mantenha o backup oficial do fabricante. O envio desses arquivos como firmware ou restauração nativa é bloqueado.
@@ -215,5 +218,6 @@ A busca por faixa consulta o SDK incorporado da arquitetura em uso. A consulta u
 Em Descoberta, pesquise na lista por parte do IP, MAC ou modelo. Use Ordenar por e selecione Crescente ou Decrescente. Limpar volta a mostrar todos os equipamentos da última busca.
 
 Na busca por faixa, digite o IP inicial para sugerir os três primeiros octetos no IP final. Complete o último octeto e pressione Enter para buscar. O IP final também pode ser editado por inteiro.
+
 
 

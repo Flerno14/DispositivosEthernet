@@ -260,7 +260,10 @@ fn structured_phase_only() {
     );
 }
 fn needs_sdk(r: &Value) -> bool {
-    r["op"] == "compatibility" || r["op"] == "initialize" || r["op"] == "scan"
+    (r["op"] == "camera_backup" && r["sdkBackup"] == true)
+        || r["op"] == "compatibility"
+        || r["op"] == "initialize"
+        || r["op"] == "scan"
 }
 
 fn dispatch(
@@ -327,6 +330,8 @@ fn stopping_while_waiting_does_not_need_a_network_reply() {
 fn sdk_routes() {
     use serde_json::json;
     assert!(needs_sdk(&json!({"op":"initialize"})));
+    assert!(needs_sdk(&json!({"op":"camera_backup","sdkBackup":true})));
+    assert!(!needs_sdk(&json!({"op":"camera_backup","sdkBackup":false})));
     assert!(needs_sdk(&json!({"op":"compatibility"})));
     assert!(needs_sdk(&json!({"op":"scan","range":"a"})));
     assert!(needs_sdk(&json!({"op":"scan"})));

@@ -25,6 +25,15 @@ class BackupPilot {
         ExpectFailure(()=>CameraBackup.ReadBinary(new MemoryStream(payload),payload.Length+1,"application/octet-stream"));
         ExpectFailure(()=>CameraBackup.ReadBinary(new MemoryStream(payload),CameraBackup.Limit+1,"application/octet-stream"));
         ExpectFailure(()=>CameraBackup.ReadBinary(new MemoryStream(Encoding.ASCII.GetBytes("<html>")),6,"application/octet-stream"));
+        // Native CGI exports may contain bytes outside UTF-8. Never reserialize the backup.
+        var cfg=Encoding.ASCII.GetBytes("{\"General\":{},\"Network\":{},\"Encode\":[],\"label\":\""+new string('A',1100)+"\"}");
+        cfg[cfg.Length-4]=0xe7;
+        var accepted=CameraBackup.ReadBinary(new MemoryStream(cfg),cfg.Length,"application/octet-stream",true);
+        Require(Convert.ToBase64String(accepted)==Convert.ToBase64String(cfg));
+        ExpectFailure(()=>CameraBackup.ReadBinary(new MemoryStream(cfg),cfg.Length,"application/octet-stream"));
+        var denied=Encoding.ASCII.GetBytes("{\"error\":true,\"General\":{},\"Network\":{},\"Encode\":[],\"label\":\""+new string('A',1100)+"\"}");
+        ExpectFailure(()=>CameraBackup.ReadBinary(new MemoryStream(denied),denied.Length,"application/octet-stream",true));
+        ExpectFailure(()=>CameraBackup.ReadBinary(new MemoryStream(cfg,0,cfg.Length-1),cfg.Length-1,"application/octet-stream",true));
         var req=new Request{op="backup_review",mode="onvif",user="tester",password="demo",previous=endpoint.Host};
         ExpectFailure(()=>CameraBackup.ExportTo(req,IPAddress.Loopback,endpoint,root));
         req.allowHttp=true;
