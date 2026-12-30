@@ -46,7 +46,9 @@ impl App {
         }
     }
     pub(super) fn workspace_panels(&mut self, ctx: &egui::Context) {
-        if matches!(self.page, Page::History | Page::Batch | Page::Inventory) {
+        if (self.page == Page::Credentials && !self.vault.is_personal())
+            || matches!(self.page, Page::History | Page::Batch | Page::Inventory)
+        {
             return;
         }
         let width = ctx.screen_rect().width();
@@ -217,6 +219,42 @@ impl App {
         caption(ui, "A ficha completa exige usuário e senha.");
     }
     pub(super) fn editor_header(&mut self, ui: &mut egui::Ui) {
+        if ui.ctx().screen_rect().width() < TWO
+            && self.chosen.is_some()
+            && ui.ctx().screen_rect().height() < 550.
+        {
+            let i = self.chosen.unwrap();
+            let d = &self.devices[i];
+            let id = ui.make_persistent_id("compact-picker");
+            let mut picking = ui.data(|data| data.get_temp::<bool>(id).unwrap_or(false));
+            let open = ui
+                .horizontal(|ui| {
+                    ui.toggle_value(&mut picking, "Trocar")
+                        .on_hover_text("Trocar dispositivo");
+                    ui.strong(RichText::new(&d.ip).color(DARK_GREEN));
+                    ui.monospace(&d.mac);
+                    let open = eye_button(ui, &d.ip);
+                    ui.add(egui::Label::new(&d.model).truncate())
+                        .on_hover_text(&d.model);
+                    open
+                })
+                .inner;
+            if open {
+                self.show_info(i);
+            }
+            if picking {
+                self.search_ui(ui);
+                let rows = self.list.rows(&self.devices);
+                egui::ScrollArea::vertical()
+                    .max_height(165.)
+                    .show(ui, |ui| self.rows_ui(ui, &rows));
+                if self.chosen != Some(i) {
+                    picking = false;
+                }
+            }
+            ui.data_mut(|data| data.insert_temp(id, picking));
+            return;
+        }
         if ui.ctx().screen_rect().width() < TWO && !self.devices.is_empty() {
             egui::CollapsingHeader::new("Trocar dispositivo")
                 .id_salt("switch-camera")

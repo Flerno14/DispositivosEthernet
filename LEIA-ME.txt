@@ -1,7 +1,7 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.4.0 • Windows
-Abra DispositivosEthernet-6.4.0-x64.exe em Windows de 64 bits ou DispositivosEthernet-6.4.0-x86.exe em Windows de 32 bits. Cada edição traz o NetSDK e o FFmpeg da mesma arquitetura. Não é necessário preparar o SDK ou instalar o IP Utility no computador de destino para as buscas. Na primeira utilização da busca local ou por faixa, da inicialização ou do diagnóstico, a aplicação cria uma cópia da DLL em %LOCALAPPDATA%\DispositivosEthernet em uma subpasta específica do conteúdo. Exige permissão de gravação e carregamento de DLLs nesse local. Se a cópia divergir, o programa recusa o carregamento.
+Versão 6.5.0 • Windows
+Abra DispositivosEthernet-6.5.0-x64.exe em Windows de 64 bits ou DispositivosEthernet-6.5.0-x86.exe em Windows de 32 bits. Cada edição traz o NetSDK e o FFmpeg da mesma arquitetura. Não é necessário preparar o SDK ou instalar o IP Utility no computador de destino para as buscas. Na primeira utilização da busca local ou por faixa, da inicialização ou do diagnóstico, a aplicação cria uma cópia da DLL em %LOCALAPPDATA%\DispositivosEthernet em uma subpasta específica do conteúdo. Exige permissão de gravação e carregamento de DLLs nesse local. Se a cópia divergir, o programa recusa o carregamento.
 
 O assistente externo do IP Utility só fica disponível com a instalação do fabricante. A aplicação usa .NET Framework 4.x. A edição x86 incorpora o FFmpeg Win32 8.1.4-41 e usa o SDK de 32 bits. Os componentes foram testados sob Windows x64 em modo de 32 bits. Resta validar em instalação nativa de Windows 32 bits. A compilação x64 mantém o FFmpeg 9.0.2. O inventário e as preferências permanecem no perfil do Windows.
 
@@ -110,8 +110,9 @@ Exportar CSV salva os registros da busca atual que atendem ao filtro, na ordem d
 Histórico mostra até 500 operações em horário local, com pesquisa e opção de apagar após confirmação. Os registros ficam em %LOCALAPPDATA%\DispositivosEthernet\historico.json e podem conter IPs e faixas. Não são registrados usuários, senhas ou respostas brutas. A aceitação de uma solicitação de manutenção não comprova a conclusão da tarefa no dispositivo.
 
 Versão 4.2.0
+O perfil padrão não depende do equipamento selecionado. O perfil por câmera exibe o IP e o MAC de destino. Trocar de protocolo ou perfil limpa os dados em edição.
 Em Credenciais, escolha Padrão ou Por câmera e selecione ONVIF ou Painel web (CGI). Um perfil por câmera usa o MAC e acompanha mudanças de IP. A opção exige um MAC válido, sem conflito, além de uma resposta direta.
-Salvar perfil guarda os dados nesta sessão. Marque Lembrar no Windows para manter o perfil no Gerenciador de Credenciais do usuário deste computador. Um perfil temporário tem prioridade sobre um perfil anterior do Windows até o encerramento. Use Esquecer perfil e confirme para remover ambos.
+Somente nesta sessão mantém o perfil até fechar o aplicativo. Escolha Salvar no Windows para manter o perfil no Gerenciador de Credenciais do usuário deste computador. Um perfil temporário tem prioridade sobre um perfil anterior do Windows até o encerramento. Use Esquecer perfil e confirme para remover ambos.
 Use os botões de preenchimento na ficha, configuração ou manutenção. Confira o endereço do equipamento antes de enviar. O aplicativo não tenta senhas durante a descoberta. A primeira senha de uma câmera nova é definida separadamente.
 A identificação depende dos dados de inicialização fornecidos pelo SDK ou de uma declaração explícita do dispositivo. Dados ausentes ou contraditórios aparecem como Estado desconhecido. O destaque laranja no mapa indica que falta inicializar. Conflitos de IP têm prioridade em vermelho.
 
@@ -132,12 +133,12 @@ Em Faixa IPv4, preencha IP inicial (por exemplo, 10.100.20.1) e IP final (10.100
 Alterne entre Lista e Mapa de IPs. Na busca local o mapa mostra apenas endereços encontrados. Na busca por faixa, o cinza claro indica ausência de resultado, sem garantir que o IP esteja livre. O verde indica resposta e o cinza escuro indica cache ARP. O sinal + indica vários registros para o endereço. Clique novamente para alternar.
 Selecione um equipamento e escolha Configurar rede ou Manutenção. Em janelas estreitas, use Trocar dispositivo. A troca de câmera limpa as senhas e os dados de configuração em edição. Se já souber o endereço, abra Configuração e informe o IPv4, o IP com porta ou a URL.
 Selecione ONVIF ou Painel web (CGI), informe o usuário e a senha e clique em Ler interfaces.
-Confira a interface e os valores carregados. Clique em Aplicar no equipamento para revisar a alteração e confirmá-la.
+Confira a interface e os valores carregados. Clique em Revisar alteração para comparar os valores. Confira o MAC e o endereço antes de escolher Confirmar alteração.
 
 O aplicativo usa uma interface nativa em Rust com egui. O mesmo executável inicia um processo auxiliar para as consultas de rede. Uma biblioteca .NET incorporada é carregada a partir de uma cópia privada em %LOCALAPPDATA%\DispositivosEthernet.
 
 Código-fonte
-Para compilar em Windows x64, use Rust com os alvos i686 e x86_64, seus vinculadores e o compilador C# do .NET Framework 4.x. Execute compilar.ps1 -Arquitetura x64 e compilar.ps1 -Arquitetura x86 com as ferramentas correspondentes no PATH. A opção ambas exige ferramentas compatíveis com ambos os alvos. No ambiente GNU local use windres e dlltool LLVM-MinGW para x64 com CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS igual a "-C link-arg=-static -C linker=rust-lld -C linker-flavor=ld.lld". Para x86 use MinGW i686 e link estático. O script gera Rede.dll antes do Cargo. Teste as duas edições com tests\Arquitetura.ps1 -Version 6.4.0 -RequireSdk. Para validar as estruturas x64, compile tests/NetSDK64.cpp em modo de verificação C++17 com a pasta Include/Common do pacote oficial.
+Para compilar em Windows x64, use Rust com os alvos i686 e x86_64, seus vinculadores e o compilador C# do .NET Framework 4.x. Execute compilar.ps1 -Arquitetura x64 e compilar.ps1 -Arquitetura x86 com as ferramentas correspondentes no PATH. A opção ambas exige ferramentas compatíveis com ambos os alvos. No ambiente GNU local use windres e dlltool LLVM-MinGW para x64 com CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS igual a "-C link-arg=-static -C linker=rust-lld -C linker-flavor=ld.lld". Para x86 use MinGW i686 e link estático. O script gera Rede.dll antes do Cargo. Teste as duas edições com tests\Arquitetura.ps1 -Version 6.5.0 -RequireSdk. Para validar as estruturas x64, compile tests/NetSDK64.cpp em modo de verificação C++17 com a pasta Include/Common do pacote oficial.
 
 
 Paleta
@@ -147,6 +148,7 @@ Em Configuração, Consultar modelo lê o valor declarado pelo equipamento por O
 
 Manutenção
 Selecione a câmera descoberta e a operação na aba Manutenção. A inicialização cria a primeira senha de admin em dispositivos que o SDK reconhece como novos. Ela usa o SDK incorporado. Como alternativa, abra o assistente oficial pelo botão da própria aba e selecione o MAC indicado.
+Em Manutenção, escolha uma operação nos grupos Configuração, Data e hora ou Sistema. Câmeras novas abrem a inicialização. Use Trocar operação para voltar ao menu. O diagnóstico de compatibilidade continua disponível no topo. Em Configuração, use Editar acesso para reabrir as credenciais depois da leitura das interfaces.
 Para restaurar um backup ou atualizar o firmware, informe uma conta ONVIF de manutenção e selecione o arquivo compatível com o modelo e a revisão de hardware. Confira o modelo e a série na revisão antes de confirmar. O equipamento deve oferecer StartSystemRestore ou StartFirmwareUpgrade por HTTP. Use a ficha para conferir a versão depois que a câmera voltar à rede. Um backup pode alterar o IP e as credenciais.
 
 Após aplicar IPv4, o aplicativo procura o MAC da interface por DHDiscover e por resolução ARP ativa quando o destino está na sub-rede. Com DHCP, mostra o endereço observado. Se a câmera demorar ou solicitar reinício, use Verificar rede novamente em Configuração, sem reenviar a alteração.

@@ -140,6 +140,9 @@ impl Default for Vault {
     }
 }
 impl Vault {
+    pub(super) fn is_personal(&self) -> bool {
+        self.personal
+    }
     pub(super) fn reset(&mut self) {
         self.web = DEFAULT_WEB;
         self.clear_draft();
@@ -219,16 +222,26 @@ impl App {
     pub(super) fn credentials_ui(&mut self, ui: &mut egui::Ui) {
         let device = self.chosen.and_then(|i| self.devices.get(i));
         let v = &mut self.vault;
-        heading(ui, "Credenciais");
-        card(ui, |ui| {
-            caption(ui, "Usar estas credenciais");
+        let short = ui.ctx().screen_rect().height() < 550.;
+        if !short {
+            ui.heading("Credenciais");
+            caption(
+                ui,
+                "Escolha o perfil e o protocolo antes de preencher os dados de acesso.",
+            );
+        }
+        form_card(ui, |ui| {
             let old = (v.personal, v.web);
-            ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut v.personal, false, "Padrão");
-                ui.selectable_value(&mut v.personal, true, "Por câmera");
+            ui.columns(2, |cols| {
+                caption(&mut cols[0], "Perfil");
+                cols[0].horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut v.personal, false, "Padrão");
+                    ui.selectable_value(&mut v.personal, true, "Por câmera");
+                });
+                caption(&mut cols[1], "Tipo de conexão");
+                protocol_selector(&mut cols[1], &mut v.web);
             });
-            caption(ui, "Tipo de conexão");
-            protocol_selector(ui, &mut v.web);
+            ui.separator();
             if old != (v.personal, v.web) {
                 v.clear_draft();
             }
@@ -244,38 +257,50 @@ impl App {
                 caption(ui,"Selecione uma câmera com MAC identificado, sem conflito e com resposta direta.");
                 return;
             };
-            caption(
+            let scope = if v.personal {
+                let d = device.unwrap();
+                format!("Câmera {} · {}", d.ip, d.mac)
+            } else {
+                "Perfil padrão · Uso em qualquer câmera".to_owned()
+            };
+            ui.label(RichText::new(&scope).color(DARK_GREEN).strong());
+            if v.personal && !short {
+                caption(ui,"O vínculo usa MAC e série. Se a série for identificada depois, salve o perfil novamente.");
+            }
+            login_fields(
                 ui,
-                if v.personal {
-                    "O perfil usa MAC e, quando disponível, série. Ao identificar a série pela primeira vez, salve o perfil novamente."
+                if v.web {
+                    "Usuário do painel web"
                 } else {
-                    "Disponível para preenchimento manual em qualquer câmera."
+                    "Usuário ONVIF"
                 },
+                &mut v.draft.user,
+                &mut v.draft.password,
             );
-            caption(ui, "Usuário");
-            ui.add(
-                egui::TextEdit::singleline(&mut v.draft.user)
-                    .desired_width(ui.available_width().min(420.) - 10.),
-            );
-            caption(ui, "Senha");
-            ui.add(
-                egui::TextEdit::singleline(&mut v.draft.password)
-                    .password(true)
-                    .desired_width(ui.available_width().min(420.) - 10.),
-            );
-            ui.checkbox(&mut v.remember, "Lembrar no Windows neste computador");
+            ui.separator();
+            if !short {
+                ui.strong("Armazenamento");
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut v.remember, false, "Somente nesta sessão");
+                ui.selectable_value(&mut v.remember, true, "Salvar no Windows");
+            });
             caption(
                 ui,
                 if v.remember {
                     "Substitui o perfil salvo no Gerenciador de Credenciais do Windows."
                 } else {
-                    "Somente nesta sessão. Um perfil anterior do Windows permanece salvo."
+                    "Válido até fechar o aplicativo. O perfil salvo no Windows será mantido."
                 },
             );
             ui.horizontal_wrapped(|ui| {
                 if primary(
                     ui,
-                    "Salvar perfil",
+                    if v.personal {
+                        "Salvar para esta câmera"
+                    } else {
+                        "Salvar perfil padrão"
+                    },
                     !v.draft.user.trim().is_empty() && !v.draft.password.is_empty(),
                 ) {
                     v.deleting = false;
@@ -289,12 +314,18 @@ impl App {
                         Err(msg) => msg,
                     };
                 }
-                if ui.button("Esquecer perfil").clicked() {
+                if ui
+                    .button(RichText::new("Esquecer perfil").color(Color32::DARK_RED))
+                    .clicked()
+                {
                     v.deleting = true;
                 }
             });
             if v.deleting {
-                ui.label("Remover este perfil da sessão e do Windows?");
+                ui.label(format!(
+                    "Remover da sessão e do Windows?  {scope} · {}",
+                    if v.web { "Painel web" } else { "ONVIF" }
+                ));
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Confirmar remoção").clicked() {
                         v.session.remove(&key);
@@ -316,12 +347,27 @@ impl App {
                 ui.label(&v.feedback);
             }
         });
-        caption(ui,"Em Acesso, Ficha ou Manutenção, clique em Usar padrão ou Usar da câmera. Confira o endereço antes de enviar.");
+        caption(ui,"Em Configuração, Ficha, Vídeo ou Manutenção, escolha Usar padrão ou Usar da câmera. Confira o destino antes de enviar.");
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn switching_profile_clears_login_and_delete_state() {
+        let mut v = Vault::default();
+        v.remember = true;
+        v.deleting = true;
+        v.draft.user = "sample".into();
+        v.draft.password = "sample".into();
+        v.personal = true;
+        v.web = false;
+        v.reset();
+        assert!(v.is_personal() && v.web);
+        assert!(
+            v.draft.user.is_empty() && v.draft.password.is_empty() && !v.deleting && !v.remember
+        );
+    }
     #[test]
     fn regression551_vault_lookup() {
         let d = Device {

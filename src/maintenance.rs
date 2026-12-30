@@ -3,6 +3,8 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Form {
     action: usize,
+    picked: bool,
+    browse: bool,
     pub user: String,
     pub password: String,
     pub(super) repeat: String,
@@ -25,6 +27,19 @@ pub(super) struct Form {
 }
 
 impl Form {
+    pub(super) fn view(&self) -> (usize, bool, bool) {
+        (self.action, self.picked, self.review)
+    }
+    fn is_menu(&self, init: &str) -> bool {
+        !self.picked && !self.review && self.action == 0 && (init != "new" || self.browse)
+    }
+    fn selected(action: usize) -> Self {
+        Self {
+            action,
+            picked: true,
+            ..Default::default()
+        }
+    }
     pub(super) fn needs_file(&self) -> bool {
         matches!(self.action, 1 | 2)
     }
@@ -100,7 +115,11 @@ impl Form {
         }
         ui.checkbox(&mut self.enabled, "Sincronizar automaticamente por NTP");
         caption(ui, "Servidor NTP · IPv4 ou nome DNS");
-        ui.text_edit_singleline(&mut self.server);
+        ui.add(
+            egui::TextEdit::singleline(&mut self.server)
+                .desired_width(f32::INFINITY)
+                .margin(egui::Margin::symmetric(8, 7)),
+        );
         ui.horizontal_wrapped(|ui| {
             for (label, v) in [
                 ("Porta", &mut self.port),
@@ -142,6 +161,49 @@ const LABELS: [&str; 6] = [
     "Reiniciar câmera",
     "Gerenciar NTP",
 ];
+fn operation_menu(ui: &mut egui::Ui, init: &str) -> Option<usize> {
+    let mut chosen = None;
+    ui.separator();
+    let short = ui.ctx().screen_rect().height() < 550.;
+    if !short {
+        caption(
+            ui,
+            "Escolha uma operação. Você poderá conferir os dados antes de confirmar.",
+        );
+    }
+    for (title, actions) in [
+        ("Configuração", [0, 1]),
+        ("Data e hora", [3, 5]),
+        ("Sistema", [2, 4]),
+    ] {
+        ui.strong(title);
+        ui.columns(2, |cols| {
+            for (col, action) in cols.iter_mut().zip(actions) {
+                let ready = action == 0 && init == "ready";
+                let name = if ready {
+                    "Já inicializada"
+                } else {
+                    LABELS[action]
+                };
+                col.add_enabled_ui(!ready, |ui| {
+                    let b = egui::Button::new(name).min_size(egui::vec2(
+                        ui.available_width(),
+                        if short { 32. } else { 38. },
+                    ));
+                    if ui
+                        .add(b)
+                        .on_disabled_hover_text("Se a câmera foi restaurada, atualize a busca.")
+                        .clicked()
+                    {
+                        chosen = Some(action);
+                    }
+                });
+            }
+        });
+    }
+    chosen
+}
+
 const OPS: [&str; 6] = [
     "initialize",
     "restore",
@@ -206,6 +268,22 @@ mod tests {
         assert_eq!(a.review.upload.unwrap().2.unwrap()["firmware"], "2");
     }
     #[test]
+    fn choose_maintenance_for_device_state() {
+        let f = Form::default();
+        assert!(f.is_menu("ready") && f.is_menu(""));
+        assert!(!f.is_menu("new"));
+        for action in 0..6 {
+            let chosen = Form::selected(action);
+            assert!(!chosen.is_menu("ready") && !chosen.is_menu("new"));
+            assert!(!chosen.review && chosen.password.is_empty());
+        }
+        assert!(Form {
+            browse: true,
+            ..Default::default()
+        }
+        .is_menu("new"));
+    }
+    #[test]
     fn protocol_defaults_and_ntp_review() {
         for action in 1..=5 {
             let f = Form {
@@ -249,28 +327,22 @@ impl App {
         if self.chosen.is_none() {
             return;
         }
-        ui.add_space(10.);
-        card(ui, |ui| {
-            ui.heading("Manutenção");
-            caption(
-                ui,
-                "Escolha a operação para abrir a tela de revisão e acesso.",
-            );
-            ui.horizontal_wrapped(|ui| {
-                for (action, name) in LABELS.iter().enumerate() {
-                    if ui.button(*name).clicked() {
-                        self.maintenance = Form {
-                            action,
-                            ..Default::default()
-                        };
-                        self.page = Page::Maintenance;
-                    }
-                }
-            });
+        ui.collapsing("Atalhos de manutenção", |ui| {
+            let state = self
+                .chosen
+                .and_then(|i| self.devices.get(i))
+                .map(|d| d.detail("initialization"))
+                .unwrap_or("");
+            if let Some(action) = operation_menu(ui, state) {
+                self.navigate(Page::Maintenance);
+                self.maintenance = Form::selected(action);
+            }
         });
     }
     pub(super) fn maintenance_ui(&mut self, ui: &mut egui::Ui) {
-        heading(ui, "Manutenção da câmera");
+        if ui.ctx().screen_rect().height() >= 550. {
+            ui.heading("Manutenção");
+        }
         self.compatibility_ui(ui);
         if self.devices.is_empty() {
             ui.label(
@@ -290,24 +362,56 @@ impl App {
             return;
         }
         self.review.evidence(ui, d);
-        let mut action = self.maintenance.action;
-        caption(ui, "Operação");
-        egui::ComboBox::from_id_salt("maintenance-action")
-            .width(ui.available_width().min(360.))
-            .selected_text(LABELS[action])
-            .show_ui(ui, |ui| {
-                for (i, label) in LABELS.iter().enumerate() {
-                    if i == 3 {
-                        ui.separator();
-                    }
-                    ui.selectable_value(&mut action, i, *label);
-                }
-            });
-        if action != self.maintenance.action {
+        let init = d.detail("initialization");
+        if self.maintenance.is_menu(init) {
+            if let Some(action) = operation_menu(ui, init) {
+                self.maintenance = Form::selected(action);
+            }
+            return;
+        }
+        let action = self.maintenance.action;
+        ui.separator();
+        let switch = ui
+            .horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(LABELS[action])
+                        .size(17.)
+                        .strong()
+                        .color(DARK_GREEN),
+                );
+                caption(
+                    ui,
+                    if self.maintenance.review {
+                        "Revisão"
+                    } else if action == 0 {
+                        "Primeiro acesso"
+                    } else {
+                        "Acesso"
+                    },
+                );
+                !self.maintenance.review && ui.button("Trocar operação").clicked()
+            })
+            .inner;
+        if switch {
             self.maintenance = Form {
-                action,
+                browse: true,
                 ..Default::default()
             };
+            return;
+        }
+        if !self.maintenance.review {
+            if action == 3 {
+                caption(ui,"Ajuste único com a hora do computador. Para ajustes periódicos, use Gerenciar NTP.");
+            }
+            if action == 5 {
+                caption(
+                    ui,
+                    "O servidor NTP mantém o horário atualizado em intervalos regulares.",
+                );
+            }
+            if action == 4 {
+                ui.colored_label(NEW_DEVICE,"A câmera ficará indisponível durante o reinício. As configurações serão mantidas.");
+            }
         }
         if self.maintenance.review {
             ui.separator();
@@ -414,7 +518,20 @@ impl App {
             ui.label(
                 "Defina a senha inicial da conta admin. A inicialização usa o SDK incorporado.",
             );
-            caption(ui, "Nova senha de admin");
+            ui.columns(2, |cols| {
+                form_field(
+                    &mut cols[0],
+                    "Nova senha de admin",
+                    &mut form.password,
+                    true,
+                );
+                form_field(
+                    &mut cols[1],
+                    "Confirme a nova senha",
+                    &mut form.repeat,
+                    true,
+                );
+            });
         } else {
             if matches!(action, 3 | 4) {
                 let mut web = form.web();
@@ -444,23 +561,24 @@ impl App {
                 &mut form.password,
                 &mut self.status,
             );
-            caption(
+            login_fields(
                 ui,
                 if web {
                     "Usuário do painel web"
                 } else {
                     "Usuário ONVIF"
                 },
+                &mut form.user,
+                &mut form.password,
             );
-            ui.text_edit_singleline(&mut form.user);
-            caption(ui, "Senha");
         }
-        ui.add(egui::TextEdit::singleline(&mut form.password).password(true));
         let ready = if action == 0 {
-            caption(ui, "Confirme a nova senha");
-            ui.add(egui::TextEdit::singleline(&mut form.repeat).password(true));
-            caption(ui, "E-mail de recuperação (quando exigido pelo modelo)");
-            ui.text_edit_singleline(&mut form.email);
+            form_field(
+                ui,
+                "E-mail de recuperação (quando exigido pelo modelo)",
+                &mut form.email,
+                false,
+            );
             if d.mac.is_empty() {
                 ui.label("Inicialização indisponível até que a descoberta identifique o MAC.");
             }
@@ -492,8 +610,23 @@ impl App {
                 self.request("maintenance_identity");
                 return;
             }
-            ui.text_edit_singleline(&mut form.file);
-            if ui.button("Selecionar arquivo…").clicked() {
+            let pick = ui
+                .horizontal(|ui| {
+                    let w = (ui.available_width() - 180.).max(100.);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut form.file)
+                            .margin(egui::Margin::symmetric(8, 7))
+                            .desired_width(w)
+                            .hint_text("Caminho do arquivo"),
+                    )
+                    .on_hover_text(&form.file);
+                    ui.button("Selecionar arquivo…").clicked()
+                })
+                .inner;
+            if let Some(name) = std::path::Path::new(form.file.trim()).file_name() {
+                ui.strong(name.to_string_lossy().as_ref());
+            }
+            if pick {
                 self.request("pick_file");
                 return;
             }

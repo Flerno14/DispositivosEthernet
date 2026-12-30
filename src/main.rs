@@ -23,6 +23,38 @@ use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
 const DEFAULT_WEB: bool = true;
+fn form_field(ui: &mut egui::Ui, label: &str, value: &mut String, secret: bool) -> bool {
+    caption(ui, label);
+    ui.add(
+        egui::TextEdit::singleline(value)
+            .desired_width(f32::INFINITY)
+            .password(secret)
+            .margin(egui::Margin::symmetric(8, 7)),
+    )
+    .changed()
+}
+fn login_fields(ui: &mut egui::Ui, label: &str, user: &mut String, password: &mut String) -> bool {
+    let mut changed = false;
+    ui.columns(2, |cols| {
+        changed |= form_field(&mut cols[0], label, user, false);
+        changed |= form_field(&mut cols[1], "Senha", password, true);
+    });
+    changed
+}
+fn form_step(ui: &mut egui::Ui, step: &str, title: &str) {
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(egui::vec2(25., 25.), egui::Sense::hover());
+        ui.painter().circle_filled(r.center(), 12., DARK_GREEN);
+        ui.painter().text(
+            r.center(),
+            egui::Align2::CENTER_CENTER,
+            step,
+            egui::FontId::proportional(14.),
+            Color32::WHITE,
+        );
+        ui.heading(title);
+    });
+}
 fn protocol_selector(ui: &mut egui::Ui, web: &mut bool) {
     ui.horizontal_wrapped(|ui| {
         ui.selectable_value(web, true, "Painel web (CGI)");
@@ -149,6 +181,7 @@ struct App {
     user: String,
     password: String,
     ports: Vec<Port>,
+    edit_access: bool,
     port: Option<usize>,
     address: String,
     mask: String,
@@ -212,6 +245,7 @@ impl App {
             user: String::new(),
             password: String::new(),
             ports: vec![],
+            edit_access: false,
             port: None,
             address: String::new(),
             mask: String::new(),
@@ -239,6 +273,7 @@ impl App {
     }
     fn clear_ports(&mut self) {
         self.ports.clear();
+        self.edit_access = false;
         self.port = None;
         self.confirm = false;
     }
@@ -296,6 +331,7 @@ impl App {
     }
     fn select_port(&mut self, i: usize) {
         self.port = Some(i);
+        self.edit_access = false;
         let p = &self.ports[i];
         self.address = p.address.clone();
         self.dhcp = p.dhcp.unwrap_or(false);
@@ -1515,19 +1551,12 @@ impl App {
                             "Informe o acesso ONVIF para concluir o gateway e conferir a rede."
                         },
                     );
-                    ui.horizontal_wrapped(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.retry_user)
-                                .hint_text("Usuário")
-                                .desired_width(145.),
-                        );
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.retry_password)
-                                .hint_text("Senha")
-                                .password(true)
-                                .desired_width(145.),
-                        );
-                    });
+                    login_fields(
+                        ui,
+                        "Usuário",
+                        &mut self.retry_user,
+                        &mut self.retry_password,
+                    );
                 }
                 ui.horizontal_wrapped(|ui| {
                     if primary(
@@ -1562,9 +1591,34 @@ impl App {
                 });
             });
         }
-        card(ui, |ui| {
-            ui.heading("Acesso");
-            caption(ui, "Protocolo");
+        let short = ui.ctx().screen_rect().height() < 550.;
+        form_card(ui, |ui| {
+            if !self.ports.is_empty() && !self.edit_access {
+                ui.horizontal_wrapped(|ui| {
+                    form_step(ui, "1", "Acesso");
+                    ui.colored_label(
+                        DARK_GREEN,
+                        if self.web {
+                            "Painel web (CGI)"
+                        } else {
+                            "ONVIF"
+                        },
+                    );
+                    if ui.button("Editar acesso").clicked() {
+                        self.edit_access = true;
+                    }
+                });
+                if !short || self.chosen.is_none() {
+                    caption(ui, &self.url);
+                }
+                return;
+            }
+            ui.horizontal_wrapped(|ui| {
+                form_step(ui, "1", "Acesso");
+                if !self.ports.is_empty() && ui.button("Recolher").clicked() {
+                    self.edit_access = false;
+                }
+            });
             let mut web = self.web;
             protocol_selector(ui, &mut web);
             self.set_protocol(web);
@@ -1573,7 +1627,8 @@ impl App {
                 .add(
                     egui::TextEdit::singleline(&mut self.url)
                         .hint_text("192.168.1.108")
-                        .desired_width(ui.available_width().min(415.)),
+                        .desired_width(f32::INFINITY)
+                        .margin(egui::Margin::symmetric(8, 7)),
                 )
                 .changed()
             {
@@ -1593,27 +1648,16 @@ impl App {
                 &mut self.password,
                 &mut self.status,
             );
-            ui.columns(2, |cols| {
-                cols[0].vertical(|ui| {
-                    caption(ui, "Usuário");
-                    changed |= ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.user)
-                                .desired_width(ui.available_width().min(180.)),
-                        )
-                        .changed();
-                });
-                cols[1].vertical(|ui| {
-                    caption(ui, "Senha");
-                    changed |= ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.password)
-                                .password(true)
-                                .desired_width(ui.available_width().min(180.)),
-                        )
-                        .changed();
-                });
-            });
+            changed |= login_fields(
+                ui,
+                if self.web {
+                    "Usuário do painel web"
+                } else {
+                    "Usuário ONVIF"
+                },
+                &mut self.user,
+                &mut self.password,
+            );
             if changed {
                 self.clear_ports();
             }
@@ -1649,16 +1693,26 @@ impl App {
                 }
             });
         });
-        ui.add_space(8.);
-        card(ui, |ui| {
-            ui.heading("Parâmetros IPv4");
+        form_card(ui, |ui| {
+            if short && self.port.is_some_and(|i| !self.ports[i].multiple) {
+                ui.horizontal_wrapped(|ui| {
+                    form_step(ui, "2", "Rede IPv4");
+                    ui.checkbox(&mut self.dhcp, "Obter endereço por DHCP");
+                });
+            } else {
+                form_step(ui, "2", "Rede IPv4");
+            }
             if self.ports.is_empty() {
                 ui.label("Leia as interfaces para carregar a configuração atual.");
                 return;
             }
-            caption(ui, "Interface do equipamento");
+            if !short {
+                caption(ui, "Interface do equipamento");
+            }
             let mut selected = self.port;
             egui::ComboBox::from_id_salt("port")
+                .width(ui.available_width())
+                .truncate()
                 .selected_text(
                     self.port
                         .map(|i| self.ports[i].label.as_str())
@@ -1679,38 +1733,28 @@ impl App {
                 ui.label("Esta interface possui vários IPv4 fixos. Edite pelo painel web.");
                 return;
             }
-            ui.checkbox(&mut self.dhcp, "Obter endereço por DHCP");
+            if !short {
+                ui.checkbox(&mut self.dhcp, "Obter endereço por DHCP");
+            }
             if self.dhcp {
                 ui.label("A rede selecionada precisa ter um servidor DHCP.");
             } else {
-                ui.columns(2, |cols| {
-                    cols[0].vertical(|ui| {
-                        caption(ui, "Endereço IPv4");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.address)
-                                .desired_width(ui.available_width().min(170.)),
-                        );
-                    });
-                    cols[1].vertical(|ui| {
-                        caption(ui, "Máscara de sub-rede");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.mask).hint_text("255.255.255.0"),
-                        );
-                    });
-                });
-                caption(
-                    ui,
-                    if self.web {
-                        "Gateway IPv4 da interface"
-                    } else {
-                        "Gateway IPv4 do equipamento"
-                    },
-                );
                 let editable = self.web || self.ports[i].gateway.is_some();
-                ui.add_enabled(
-                    editable,
-                    egui::TextEdit::singleline(&mut self.gateway).hint_text("Sem gateway"),
-                );
+                ui.columns(3, |cols| {
+                    form_field(&mut cols[0], "Endereço IPv4", &mut self.address, false);
+                    form_field(&mut cols[1], "Máscara de sub-rede", &mut self.mask, false);
+                    caption(&mut cols[2], "Gateway IPv4");
+                    cols[2].add_enabled(
+                        editable,
+                        egui::TextEdit::singleline(&mut self.gateway)
+                            .desired_width(f32::INFINITY)
+                            .margin(egui::Margin::symmetric(8, 7))
+                            .hint_text("Sem gateway"),
+                    );
+                });
+                if !self.web && editable {
+                    caption(ui, "No ONVIF, o gateway vale para todo o equipamento.");
+                }
                 if !editable {
                     ui.label("Gateway indisponível para edição por ONVIF. Consulte pelo painel web (CGI).");
                 }
@@ -1732,9 +1776,20 @@ impl App {
             if let Err(reason) = validation {
                 ui.colored_label(egui::Color32::DARK_RED, reason);
             }
+            ui.separator();
+            let mac = &self.ports[i].mac;
+            if !mac.is_empty() {
+                caption(ui, &format!("MAC da interface · {mac}"));
+            }
+            if self.verification.is_some() {
+                caption(
+                    ui,
+                    "Conclua ou descarte a verificação pendente antes de alterar a rede.",
+                );
+            }
             if primary(
                 ui,
-                "Aplicar no equipamento",
+                "Revisar alteração",
                 validation.is_ok() && self.verification.is_none(),
             ) {
                 self.confirm = true;
@@ -1984,6 +2039,21 @@ fn heading(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).size(21.).strong().color(INK));
     ui.add_space(6.);
 }
+fn form_card(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui)) {
+    if ui.ctx().screen_rect().height() >= 550. {
+        return card(ui, draw);
+    }
+    egui::Frame::new()
+        .fill(Color32::WHITE)
+        .stroke((1., BORDER))
+        .corner_radius(8)
+        .inner_margin(9)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 4.;
+            draw(ui);
+        });
+}
 fn card(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
         .fill(Color32::WHITE)
@@ -2092,6 +2162,11 @@ impl eframe::App for App {
                         self.page as u8,
                         self.map_view,
                         (self.page == Page::Batch).then(|| self.batch.review_position()),
+                        (self.page == Page::Maintenance).then(|| self.maintenance.view()),
+                        self.page == Page::Configuration
+                            && !self.ports.is_empty()
+                            && !self.edit_access,
+                        self.page == Page::Credentials && self.vault.is_personal(),
                     ))
                     .scroll_bar_visibility(
                         egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
@@ -2099,11 +2174,17 @@ impl eframe::App for App {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.add_enabled_ui(self.busy.is_empty() && !self.confirm, |ui| {
-                            if !matches!(
+                            if matches!(
                                 self.page,
-                                Page::Discovery | Page::History | Page::Batch | Page::Inventory
+                                Page::Configuration | Page::Maintenance | Page::Credentials
                             ) {
-                                self.editor_header(ui);
+                                ui.set_max_width(ui.available_width().min(810.));
+                                if ctx.screen_rect().height() < 550. {
+                                    ui.spacing_mut().item_spacing.y = 5.;
+                                }
+                                if self.page != Page::Credentials || self.vault.is_personal() {
+                                    self.editor_header(ui);
+                                }
                             }
                             match self.page {
                                 Page::Discovery => self.discover_ui(ui),
@@ -2115,7 +2196,7 @@ impl eframe::App for App {
                                     self.config_ui(ui);
                                     self.maintenance_shortcuts(ui);
                                 }
-                                Page::Maintenance => card(ui, |ui| self.maintenance_ui(ui)),
+                                Page::Maintenance => form_card(ui, |ui| self.maintenance_ui(ui)),
                             }
                         });
                     });
@@ -2125,17 +2206,20 @@ impl eframe::App for App {
         self.preview_ui(ctx);
         if self.confirm {
             egui::Modal::new(egui::Id::new("confirm")).show(ctx, |ui| {
-                ui.heading("Aplicar configuração IPv4?");
+                ui.set_width((ctx.screen_rect().width()-60.).clamp(275.,530.));
+                form_step(ui,"3","Conferir alteração de rede");
+                egui::ScrollArea::vertical().id_salt("apply-review").max_height((ctx.screen_rect().height()-175.).max(140.)).show(ui,|ui|{
                 ui.label(format!("Equipamento: {}", self.url));
                 if let Some(i) = self.port {
                     ui.label(format!("Interface: {}", self.ports[i].label));
                 }
                 if let Some(p)=self.port.and_then(|i|self.ports.get(i)){
-                    ui.set_width((ctx.screen_rect().width()-60.).clamp(275.,480.));
+                    if !p.mac.is_empty(){ui.label(format!("MAC da interface · {}",p.mac));}
                     let plan=json!({"previous":p.address,"oldGateway":p.gateway,"oldPrefix":p.prefix,"oldDhcp":p.dhcp,"gateway":if self.gateway.trim().is_empty()&&p.gateway.is_none(){None}else{Some(self.gateway.trim())},"prefix":mask_prefix(&self.mask),"address":self.address.trim(),"dhcp":self.dhcp});
                     review::network_ui(ui,&plan,None);
                 }
-                ui.label("A conexão atual pode cair após a alteração.");
+                });
+                ui.colored_label(NEW_DEVICE,"A alteração pode interromper a conexão atual.");
                 ui.horizontal(|ui| {
                     if ui.button("Cancelar").clicked() {
                         self.confirm = false;
