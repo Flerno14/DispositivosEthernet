@@ -73,6 +73,14 @@ try {
         Copy-Item -LiteralPath "$destRoot\$target\release\ethernet.exe" -Destination $exe
         Set-ReleaseSignature $exe
     }
+    if ($Arquitetura -eq 'ambas') {
+        $diagnostic = Get-Content -LiteralPath tests/Graficos.ps1 -Raw
+        foreach ($arch in 'x64','x86') {
+            $hash = (Get-FileHash "pacote/DispositivosEthernet-$version-$arch.exe").Hash
+            $diagnostic = $diagnostic.Replace("HASH"+$arch.Substring(1), $hash)
+        }
+        $diagnostic | Set-Content "pacote/Diagnostico-Servidor-$version.ps1" -Encoding utf8
+    }
     Compress-Archive -Path src,tests,*.cs,Cargo.toml,Cargo.lock,compilar.ps1,versao.ps1,Preparar-RTSP.ps1,Obter-FFmpeg-x86.ps1,Preparar-NetSDK64.ps1,FFmpeg-x86-LICENSE.txt,build.rs,LEIA-ME.txt -DestinationPath (Join-Path $package.FullName "Codigo-fonte-$version.zip") -Force
     Copy-Item -LiteralPath LEIA-ME.txt -Destination $package.FullName
 } finally {

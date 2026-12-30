@@ -1,14 +1,15 @@
 [package]
 name = "ethernet"
-version = "6.15.2"
+version = "6.15.3"
 edition = "2021"
 
 [dependencies]
+wgpu = { version = "=24.0.5", default-features = false, features = ["dx12", "wgsl"] }
 raw-window-handle = "=0.6.2"
 flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 windows-sys = { version = "0.59.0", features = ["Win32_Foundation","Win32_UI_Controls_Dialogs","Win32_UI_WindowsAndMessaging","Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation", "Win32_Security_Credentials","Win32_Security_Cryptography"] }
-eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow"] }
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "wgpu"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

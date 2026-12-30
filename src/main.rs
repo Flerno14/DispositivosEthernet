@@ -7,6 +7,7 @@ mod csv_dialog;
 mod device_list;
 mod favorites;
 mod inventory;
+mod startup;
 use device_list::{DeviceList, SortBy};
 mod encoder;
 mod health;
@@ -2695,24 +2696,24 @@ fn main() -> eframe::Result {
     unsafe {
         SetProcessDPIAware();
     }
-    eframe::run_native(
-        "Dispositivos Ethernet",
-        eframe::NativeOptions {
-            viewport: egui::ViewportBuilder::default()
-                .with_title(format!(
-                    "Dispositivos Ethernet {} · {} bits",
-                    env!("CARGO_PKG_VERSION"),
-                    usize::BITS
-                ))
-                .with_icon(egui::IconData {
-                    rgba: include_bytes!(concat!(env!("OUT_DIR"), "/icon.rgba")).to_vec(),
-                    width: 64,
-                    height: 64,
-                })
-                .with_inner_size([1150., 740.])
-                .with_min_inner_size([525., 430.]),
-            ..Default::default()
-        },
-        Box::new(|cc| Ok(Box::new(App::new(cc)))),
-    )
+    startup::launch();
+    Ok(())
+}
+fn window_options() -> eframe::NativeOptions {
+    eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(format!(
+                "Dispositivos Ethernet {} · {} bits",
+                env!("CARGO_PKG_VERSION"),
+                usize::BITS
+            ))
+            .with_icon(egui::IconData {
+                rgba: include_bytes!(concat!(env!("OUT_DIR"), "/icon.rgba")).to_vec(),
+                width: 64,
+                height: 64,
+            })
+            .with_inner_size([1150., 740.])
+            .with_min_inner_size([525., 430.]),
+        ..Default::default()
+    }
 }

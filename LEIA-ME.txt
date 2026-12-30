@@ -1,6 +1,11 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.15.2 • Windows
+Versão 6.15.3 • Windows
+
+Interface gráfica e Área de Trabalho Remota
+Abra o executável normalmente. Em RDP a ordem é DirectX 12 com GPU, DirectX 12 por software (WARP) e OpenGL. Na sessão local, o aplicativo tenta OpenGL primeiro e depois os dois modos DirectX.
+O parâmetro --software força o uso do WARP, que utiliza a CPU. A opção --teste-grafico abre a interface sem conexão com câmeras, verifica um quadro em memória e fecha a janela automaticamente.
+Consulte %LOCALAPPDATA%\DispositivosEthernet\inicializacao.log para ver as tentativas de abertura. Se a pasta estiver inacessível, consulte %TEMP%\DispositivosEthernet. O aviso de falha indica o caminho efetivo.
 
 Compatibilidade e diagnóstico • 6.15.2
 • Em Descoberta, use Busca local. Selecione uma câmera fora da sub-rede com MAC e série conhecidos. Em Configuração, mantenha Painel web, preencha a conta e clique em Ler pelo SDK · IP fixo. O SDK consulta a rede por anúncio local. A conta é usada no envio e na conferência, com limite de 15 bytes por campo.
