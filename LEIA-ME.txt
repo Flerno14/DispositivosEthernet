@@ -1,6 +1,8 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.16.1 • Windows
+Versão 6.16.2 • Windows
+
+Mapa de IPs com altura e colunas adaptáveis para até 256 endereços da mesma faixa /24. Em áreas menores, a rolagem preserva o tamanho dos números.
 
 Mapa de IPs redimensionável conforme a janela, com título e ações fixos e uma única rolagem.
 

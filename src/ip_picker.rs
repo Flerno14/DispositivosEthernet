@@ -31,6 +31,47 @@ fn bounds(l: &Link, a: &str, b: &str) -> Result<(u32, u32), &'static str> {
     }
     Ok(pair)
 }
+// Use the measured area below the controls. Fit by reducing padding before
+// adding columns. Never scale down the text to avoid a scrollbar.
+struct GridFit {
+    cols: usize,
+    width: f32,
+    height: f32,
+    gap: f32,
+}
+fn grid_fit(width: f32, height: f32, count: usize, min_width: f32, min_height: f32) -> GridFit {
+    let cols_for = |w: f32, gap: f32| (((width + gap) / (w + gap)).floor() as usize).clamp(1, 48);
+    let base = cols_for(40_f32.max(min_width), 4.);
+    let fit = |cols: usize, gap: f32| {
+        let rows = count.max(1).div_ceil(cols);
+        let h = ((height - 3.) / rows as f32 - gap).floor();
+        GridFit {
+            cols,
+            width: ((width + gap) / cols as f32 - gap).floor(),
+            height: h.clamp(min_height, 46_f32.max(min_height)),
+            gap,
+        }
+    };
+    let normal = fit(base, 4.);
+    if count == 0 || count > 256 {
+        return GridFit {
+            height: 28_f32.max(min_height),
+            ..normal
+        };
+    }
+    if normal.height >= 28. {
+        return normal;
+    }
+    let max_cols = cols_for(min_width, 2.);
+    for cols in base..=max_cols {
+        let f = fit(cols, 2.);
+        if f.height >= 28. {
+            return f;
+        }
+    }
+    fit(max_cols, 2.)
+}
+
 #[derive(Default)]
 pub(super) struct Picker {
     pub(super) open: bool,
@@ -90,7 +131,7 @@ impl App {
         self.picker.receive();
         let screen = ctx.screen_rect().size();
         let expanded = self.picker.scan.is_some();
-        let pad = if screen.x < 600. || screen.y < 480. {
+        let pad = if screen.x < 600. || screen.y < 650. {
             6.
         } else {
             14.
@@ -193,7 +234,24 @@ impl Picker {
         m
     }
     fn show(&mut self, ui: &mut egui::Ui, close: &mut bool) -> Option<Ipv4Addr> {
-        ui.heading("Escolher IP no mapa");
+        let wide = ui.available_width() >= 740.;
+        if ui.available_height() < 650. {
+            ui.spacing_mut().item_spacing.y = 4.;
+        }
+        let detail = format!(
+            "{}  ·  {}  /  {}  ·  Até 1.024 endereços",
+            self.link.name, self.link.ip, self.link.mask
+        );
+        ui.horizontal_wrapped(|ui| {
+            ui.heading("Escolher IP no mapa");
+            if wide {
+                caption(ui, &detail);
+            }
+        });
+        if !wide {
+            caption(ui, &detail);
+        }
+
         let gap = ui.spacing().item_spacing.y;
         let footer = ui.spacing().interact_size.y.max(32.) + 2. * gap;
         let height = (ui.available_height() - footer).max(32.);
@@ -212,7 +270,7 @@ impl Picker {
         if self.viewport.replace(layout) != Some(layout) {
             scroll = scroll.vertical_scroll_offset(0.);
         }
-        let complete = scroll.show(ui, |ui| self.body(ui, height)).inner;
+        let complete = scroll.show(ui, |ui| self.body(ui, height, wide)).inner;
         let mut result = None;
         ui.horizontal(|ui| {
             if primary(ui, "Usar IP", complete && self.selected.is_some()) {
@@ -228,22 +286,20 @@ impl Picker {
                         .color(DARK_GREEN),
                 );
             }
-            if ui.available_width() > 490. {
+            if wide && self.scan.is_some() {
+                caption(
+                    ui,
+                    "Sem resposta não garante IP livre. Confira as reservas e a faixa DHCP.",
+                );
+            } else if ui.available_width() > 490. {
                 caption(ui, "Apenas o IP será preenchido. Revise antes de aplicar.");
             }
         });
         result
     }
-    fn body(&mut self, ui: &mut egui::Ui, height: f32) -> bool {
+    fn body(&mut self, ui: &mut egui::Ui, height: f32, wide: bool) -> bool {
         let top = ui.cursor().top();
         let pending = self.worker.is_some();
-        caption(
-            ui,
-            &format!(
-                "{}  ·  {}  /  {}  ·  Até 1.024 endereços",
-                self.link.name, self.link.ip, self.link.mask
-            ),
-        );
         let mut enter = false;
         ui.add_enabled_ui(!pending, |ui| {
             ui.columns(2, |c| {
@@ -322,7 +378,15 @@ impl Picker {
             for ip in a..=b {
                 counts[m.get(&ip).map_or(0, |v| v.0)] += 1
             }
+            let single = a >> 8 == b >> 8;
+            let inline = wide && single;
             ui.horizontal_wrapped(|ui| {
+                if inline {
+                    ui.strong(format!(
+                        "{}x",
+                        suggested_end(&Ipv4Addr::from(a).to_string())
+                    ));
+                }
                 for (j, name) in [
                     if complete {
                         "Candidatos"
@@ -342,26 +406,43 @@ impl Picker {
                     );
                 }
             });
-            ui.separator();
-            caption(
-                ui,
-                "Sem resposta não garante IP livre. Confira as reservas e a faixa DHCP.",
-            );
+            if !wide {
+                caption(
+                    ui,
+                    "Sem resposta não garante IP livre. Confira as reservas e a faixa DHCP.",
+                );
+            }
             ui.scope(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(4., 4.);
-                let width = ui.available_width() - 14.;
-                let cols = (((width + 4.) / 44.).floor() as usize).clamp(1, 48);
-                let w = ((width + 4.) / cols as f32 - 4.).floor();
-                let rows = if a >> 8 == b >> 8 {
-                    ((b - a + 1) as usize).div_ceil(cols)
+                let text = ui
+                    .painter()
+                    .layout_no_wrap(
+                        "888".into(),
+                        egui::TextStyle::Button.resolve(ui.style()),
+                        INK,
+                    )
+                    .size();
+                let count = if self.only {
+                    counts[0]
                 } else {
-                    usize::MAX
+                    (b - a + 1) as usize
                 };
-                let cell_h = ((height - (ui.cursor().top() - top) - 32.) / (rows as f32) - 4.)
-                    .floor()
-                    .clamp(28., 46.);
+                let available = height - (ui.cursor().top() - top);
+                let grid = grid_fit(
+                    ui.available_width() - 14.,
+                    available,
+                    if inline { count } else { 0 },
+                    (text.x + 8.).ceil().max(34.),
+                    (text.y + 5.).ceil().max(24.),
+                );
+                let GridFit {
+                    cols,
+                    width: w,
+                    height: cell_h,
+                    gap,
+                } = grid;
+                ui.spacing_mut().item_spacing = egui::Vec2::splat(gap);
                 ui.spacing_mut().interact_size = egui::vec2(32., cell_h);
-                ui.spacing_mut().button_padding = egui::vec2(4., 3.);
+                ui.spacing_mut().button_padding = egui::vec2(3., 2.);
                 let mut first = a;
                 while first <= b {
                     let last = (first | 255).min(b);
@@ -369,10 +450,12 @@ impl Picker {
                         .filter(|ip| !self.only || !m.contains_key(ip))
                         .collect::<Vec<_>>();
                     if !items.is_empty() {
-                        ui.strong(format!(
-                            "{}x",
-                            suggested_end(&Ipv4Addr::from(first).to_string())
-                        ));
+                        if !inline {
+                            ui.strong(format!(
+                                "{}x",
+                                suggested_end(&Ipv4Addr::from(first).to_string())
+                            ));
+                        }
                         for row in items.chunks(cols) {
                             ui.horizontal(|ui| {
                                 for &ip in row {
@@ -576,6 +659,8 @@ mod tests {
         app.picker.end = "10.0.0.255".into();
         for (x, y) in [
             (1536., 790.),
+            (928., 592.),
+            (1228.8, 634.4),
             (525., 430.),
             (1024., 620.),
             (1920., 1010.),
@@ -609,7 +694,7 @@ mod tests {
             ] {
                 assert!(visible(&out, name), "{name} at {x}x{y}");
             }
-            if x >= 1500. {
+            if x >= 928. {
                 for i in 1..=255 {
                     assert!(visible(&out, &i.to_string()), "cell {i} at {x}x{y}");
                 }
