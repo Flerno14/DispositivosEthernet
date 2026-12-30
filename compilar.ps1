@@ -1,4 +1,19 @@
+param([string]$Certificado)
 $ErrorActionPreference = 'Stop'
+function Set-ReleaseSignature([string]$Path) {
+    if (!$Certificado) { return }
+    $result = Set-AuthenticodeSignature -LiteralPath $Path -Certificate $signer -HashAlgorithm SHA256
+    if ($result.Status -ne 'Valid' -or (Get-AuthenticodeSignature -LiteralPath $Path).Status -ne 'Valid') {
+        throw "Assinatura inválida em $Path."
+    }
+}
+if ($Certificado) {
+    if ($Certificado -notmatch '^[a-fA-F0-9]{40}$') { throw 'Identificador de certificado inválido.' }
+    $signer = Get-ChildItem Cert:\CurrentUser\My,Cert:\LocalMachine\My -CodeSigningCert |
+        Where-Object { $_.Thumbprint -eq $Certificado -and $_.HasPrivateKey -and $_.NotBefore -le (Get-Date) -and $_.NotAfter -gt (Get-Date) } |
+        Select-Object -First 1
+    if (!$signer) { throw 'Certificado de assinatura de código indisponível.' }
+}
 Push-Location $PSScriptRoot
 try {
     $metadata = cargo metadata --format-version 1 --no-deps --locked
@@ -16,6 +31,8 @@ try {
     $sdkExe = "Sdk32.exe"
     & $compiler @common /target:exe /platform:x86 /define:SDK32 /main:Engine /out:Sdk32.exe @sources
     if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar o auxiliar SDK x86.' }
+    # A assinatura altera os bytes. O executável principal verifica o hash final.
+    Set-ReleaseSignature $sdkExe
     # Um arquivo recém-compilado pode estar ocupado durante a inspeção do Windows.
     $limit = (Get-Date).AddSeconds(240)
     while ($true) {
@@ -32,6 +49,7 @@ try {
     cargo build --target $target --locked
     if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar a interface Rust.' }
     Copy-Item -LiteralPath "target\$target\debug\ethernet.exe" -Destination (Join-Path $package.FullName "DispositivosEthernet-$version.exe")
+    Set-ReleaseSignature "pacote\DispositivosEthernet-$version.exe"
     Copy-Item -LiteralPath $sdkExe -Destination "target\$target\debug\$helper"
     Copy-Item -LiteralPath $sdkExe -Destination "pacote\$helper"
     Compress-Archive -LiteralPath "pacote\DispositivosEthernet-$version.exe","pacote\$helper",LEIA-ME.txt -DestinationPath "pacote\DispositivosEthernet-$version.zip" -Force

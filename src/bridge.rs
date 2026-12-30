@@ -90,6 +90,26 @@ fn response(output: &Receiver<String>, limit: Duration) -> Result<Envelope, Stri
     })?;
     serde_json::from_str(&line).map_err(|e| format!("Resposta do componente de rede inválida: {e}"))
 }
+fn sdk_error(e: &std::io::Error) -> String {
+    let name = concat!(
+        "DispositivosEthernet-SDK32-",
+        env!("CARGO_PKG_VERSION"),
+        ".exe"
+    );
+    match e.raw_os_error(){
+        Some(5|32|33|225|226|1260)=>format!("Windows impediu o acesso a {name} (código {}). Confira as notificações de segurança e as permissões. Após a liberação, use Verificar componentes. A busca local continua disponível.",e.raw_os_error().unwrap()),
+        Some(2|3)=>format!("{name} ausente. Confira a quarentena e extraia os dois executáveis do pacote original na mesma pasta."),
+        _=>format!("Não foi possível abrir {name}. {e}"),
+    }
+}
+#[test]
+fn worker_errors_are_distinct() {
+    for code in [5, 32, 33, 225, 226, 1260] {
+        let msg = sdk_error(&std::io::Error::from_raw_os_error(code));
+        assert!(msg.contains("segurança") && msg.contains("SDK32") && !msg.contains("ausente"));
+    }
+    assert!(sdk_error(&std::io::Error::from_raw_os_error(2)).contains("ausente"));
+}
 impl Engine {
     fn start(sdk: bool) -> Result<Self, String> {
         use std::os::windows::fs::OpenOptionsExt;
@@ -101,8 +121,11 @@ impl Engine {
                 ".exe"
             );
             exe.set_file_name(name);
-            let file=std::fs::OpenOptions::new().read(true).share_mode(1).open(&exe)
-                .map_err(|e|format!("Não foi possível abrir {name}. Extraia os dois executáveis na mesma pasta. {e}"))?;
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&exe)
+                .map_err(|e| sdk_error(&e))?;
             let hash = super::video::rtsp::digest(&file)
                 .map_err(|_| "Falha ao validar o auxiliar SDK.")?;
             if !hash.eq_ignore_ascii_case(include_str!("../Sdk32.sha256").trim()) {
@@ -124,10 +147,11 @@ impl Engine {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| {
-                format!(
-                    "Falha ao iniciar {}: {e}",
-                    if sdk { "auxiliar SDK x86" } else { "motor x64" }
-                )
+                if sdk {
+                    sdk_error(&e)
+                } else {
+                    format!("Falha ao iniciar motor x64: {e}")
+                }
             })?;
         let input = child.stdin.take().unwrap();
         let stream = BufReader::new(child.stdout.take().unwrap());

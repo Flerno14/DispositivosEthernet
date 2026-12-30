@@ -3,6 +3,11 @@ DISPOSITIVOS ETHERNET • Interface Rust
 Para abrir
 Extraia todo o ZIP em uma pasta e abra DispositivosEthernet-X.Y.Z.exe. Mantenha DispositivosEthernet-SDK32-X.Y.Z.exe na mesma pasta. Use sempre os dois arquivos da mesma compilação.
 
+Versão 6.0.1
+• O mosaico mostra as duas linhas sem rolagem e adapta a imagem ao espaço que sobra após os controles.
+• Um bloqueio de acesso ao auxiliar SDK32 é identificado separadamente de arquivo ausente ou incompatível. Confira as notificações do antivírus. Após a liberação, use Manutenção → Diagnóstico de compatibilidade → Verificar componentes. Não desative proteções. As operações em câmeras não são repetidas automaticamente.
+• Para compilar com assinatura Authenticode, informe a impressão digital de um certificado válido de assinatura de código em compilar.ps1 -Certificado. Sem esse parâmetro o pacote sai sem assinatura. O auxiliar é assinado antes do cálculo do SHA-256 e a aplicação depois de compilada.
+
 Versão 6.0.0
 • Windows x64 com suporte a programas x86. A interface e o motor de rede são de 64 bits. O auxiliar de 32 bits atende à busca por faixa e à inicialização de câmeras. O programa verifica o SHA-256 do auxiliar antes de iniciá-lo.
 • Manutenção → Diagnóstico de compatibilidade → Verificar componentes mostra as arquiteturas e testa o carregamento do SDK e suas funções sem consultar câmeras. Para obter o mesmo relatório em JSON use o parâmetro --diagnostico em um terminal com a saída redirecionada.
