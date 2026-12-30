@@ -223,7 +223,7 @@ pub(super) fn valid_file(data: &Value) -> bool {
 impl App {
     pub(super) fn compatibility_ui(&mut self, ui: &mut egui::Ui) {
         ui.collapsing("Diagnóstico de compatibilidade",|ui|{
-            caption(ui,"Verifica os componentes locais e carrega o SDK no auxiliar de 32 bits, sem conectar à câmera.");
+            caption(ui,"Verifica os componentes e o SDK da edição em uso, sem conectar à câmera.");
             if ui.button("Verificar componentes").clicked(){self.request("compatibility");}
             let data=&self.review.diagnostics;
             if data.is_null(){return}
@@ -233,7 +233,7 @@ impl App {
                 ui.colored_label(if v["ok"]==true{DARK_GREEN}else{NEW_DEVICE},format!("{label} · {} · {}",show(&v["version"]),show(&v["state"])));
             }
             let host=&data["sdkHost"];
-            ui.colored_label(if host["ok"]==true{DARK_GREEN}else{NEW_DEVICE},format!("Auxiliar SDK · {}",show(&host["state"])));
+            ui.colored_label(if host["ok"]==true{DARK_GREEN}else{NEW_DEVICE},format!("NetSDK · {}",show(&host["state"])));
             ui.label(format!("FFmpeg · {}",show(&data["ffmpeg"])));
             caption(ui,"O SDK atende à busca por faixa e à inicialização. O FFmpeg atende ao vídeo RTSP. O painel web CGI funciona de forma independente.");
         });

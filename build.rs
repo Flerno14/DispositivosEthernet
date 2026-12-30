@@ -84,6 +84,11 @@ fn main() {
     fs::write(out.join("ethernet.ico"), ico).unwrap();
     fs::write(out.join("icon.rc"), "1 ICON \"ethernet.ico\"\n").unwrap();
     let msvc = env::var("CARGO_CFG_TARGET_ENV").unwrap() == "msvc";
+    let format = if env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "x86" {
+        "pe-i386"
+    } else {
+        "pe-x86-64"
+    };
     let (tool, args, obj) = if msvc {
         (
             "rc.exe",
@@ -93,7 +98,7 @@ fn main() {
     } else {
         (
             "windres.exe",
-            &["-F", "pe-x86-64", "icon.rc", "icon.o"][..],
+            &["-F", format, "icon.rc", "icon.o"][..],
             "icon.o",
         )
     };

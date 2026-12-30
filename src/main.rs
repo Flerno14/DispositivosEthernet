@@ -2231,6 +2231,11 @@ fn main() -> eframe::Result {
         "Dispositivos Ethernet",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
+                .with_title(format!(
+                    "Dispositivos Ethernet {} · {} bits",
+                    env!("CARGO_PKG_VERSION"),
+                    usize::BITS
+                ))
                 .with_icon(egui::IconData {
                     rgba: include_bytes!(concat!(env!("OUT_DIR"), "/icon.rgba")).to_vec(),
                     width: 64,

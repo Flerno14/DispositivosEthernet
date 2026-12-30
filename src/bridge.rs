@@ -90,69 +90,28 @@ fn response(output: &Receiver<String>, limit: Duration) -> Result<Envelope, Stri
     })?;
     serde_json::from_str(&line).map_err(|e| format!("Resposta do componente de rede inválida: {e}"))
 }
-fn sdk_error(e: &std::io::Error) -> String {
-    let name = concat!(
-        "DispositivosEthernet-SDK32-",
-        env!("CARGO_PKG_VERSION"),
-        ".exe"
-    );
-    match e.raw_os_error(){
-        Some(5|32|33|225|226|1260)=>format!("Windows impediu o acesso a {name} (código {}). Confira as notificações de segurança e as permissões. Após a liberação, use Verificar componentes. A busca local continua disponível.",e.raw_os_error().unwrap()),
-        Some(2|3)=>format!("{name} ausente. Confira a quarentena e extraia os dois executáveis do pacote original na mesma pasta."),
-        _=>format!("Não foi possível abrir {name}. {e}"),
+fn engine_error(e: &std::io::Error) -> String {
+    if matches!(e.raw_os_error(), Some(5 | 32 | 33 | 225 | 226 | 1260)) {
+        format!("Windows impediu o acesso ao motor de {} bits. Confira as notificações de segurança e as permissões. {e}",usize::BITS)
+    } else {
+        format!("Falha ao iniciar o motor de {} bits. {e}", usize::BITS)
     }
 }
 #[test]
-fn worker_errors_are_distinct() {
-    for code in [5, 32, 33, 225, 226, 1260] {
-        let msg = sdk_error(&std::io::Error::from_raw_os_error(code));
-        assert!(msg.contains("segurança") && msg.contains("SDK32") && !msg.contains("ausente"));
-    }
-    assert!(sdk_error(&std::io::Error::from_raw_os_error(2)).contains("ausente"));
+fn engine_permission_errors() {
+    assert!(engine_error(&std::io::Error::from_raw_os_error(5)).contains("segurança"));
 }
 impl Engine {
-    fn start(sdk: bool) -> Result<Self, String> {
-        use std::os::windows::fs::OpenOptionsExt;
-        let mut exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let _lock = if sdk {
-            let name = concat!(
-                "DispositivosEthernet-SDK32-",
-                env!("CARGO_PKG_VERSION"),
-                ".exe"
-            );
-            exe.set_file_name(name);
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .share_mode(1)
-                .open(&exe)
-                .map_err(|e| sdk_error(&e))?;
-            let hash = super::video::rtsp::digest(&file)
-                .map_err(|_| "Falha ao validar o auxiliar SDK.")?;
-            if !hash.eq_ignore_ascii_case(include_str!("../Sdk32.sha256").trim()) {
-                return Err(
-                    "Auxiliar SDK incompatível. Extraia os dois executáveis do mesmo pacote."
-                        .into(),
-                );
-            }
-            Some(file)
-        } else {
-            None
-        };
-        let mut cmd = Command::new(&exe);
-        cmd.arg(if sdk { "--sdk32" } else { "--rede" });
-        let mut child = cmd
+    fn start() -> Result<Self, String> {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let mut child = Command::new(exe)
+            .arg("--rede")
             .creation_flags(0x08000000)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| {
-                if sdk {
-                    sdk_error(&e)
-                } else {
-                    format!("Falha ao iniciar motor x64: {e}")
-                }
-            })?;
+            .map_err(|e| engine_error(&e))?;
         let input = child.stdin.take().unwrap();
         let stream = BufReader::new(child.stdout.take().unwrap());
         let (send, output) = mpsc::sync_channel(1);
@@ -224,9 +183,9 @@ fn needs_sdk(r: &Value) -> bool {
     r["op"] == "initialize" || (r["op"] == "scan" && !r["range"].is_null())
 }
 
-fn dispatch(worker: &mut Option<Engine>, request: &Value, sdk: bool) -> Result<Value, Failure> {
+fn dispatch(worker: &mut Option<Engine>, request: &Value) -> Result<Value, Failure> {
     if worker.is_none() {
-        *worker = Some(Engine::start(sdk).map_err(Failure::rejected)?);
+        *worker = Some(Engine::start().map_err(Failure::rejected)?);
     }
     match worker.as_mut().unwrap().run(request) {
         Ok(e) if e.ok => Ok(e.data.unwrap_or(Value::Null)),
@@ -257,29 +216,19 @@ impl Bridge {
             let mut sdk = None;
             for request in jobs {
                 let mut result = if needs_sdk(&request) {
-                    dispatch(&mut sdk, &request, true)
+                    dispatch(&mut sdk, &request)
                 } else {
-                    dispatch(&mut native, &request, false)
+                    dispatch(&mut native, &request)
                 };
                 if request["op"] == "compatibility" {
                     if let Ok(Value::Object(data)) = &mut result {
-                        let report = match dispatch(
-                            &mut sdk,
-                            &serde_json::json!({"op":"compatibility"}),
-                            true,
-                        ) {
-                            Ok(v) if v["bits"] == 32 && v["sdkLoaded"] == true => {
-                                serde_json::json!({"ok":true,"state":"32 bits · SDK carregado e funções verificadas"})
-                            }
-                            Ok(v) if v["bits"] == 32 => {
-                                serde_json::json!({"ok":false,"state":"32 bits · SDK indisponível ou incompleto"})
-                            }
-                            Ok(_) => {
-                                serde_json::json!({"ok":false,"state":"Arquitetura inesperada"})
-                            }
-                            Err(e) => serde_json::json!({"ok":false,"state":e.message}),
+                        let loaded = data.get("sdkLoaded") == Some(&Value::Bool(true));
+                        let state = if loaded {
+                            "Carregado e verificado"
+                        } else {
+                            "Indisponível · busca por faixa com cobertura parcial"
                         };
-                        data.remove("sdkLoaded");
+                        let report = serde_json::json!({"ok":loaded,"state":state});
                         data.insert("sdkHost".into(), report);
                         data.insert("uiBits".into(), usize::BITS.into());
                         data.insert(

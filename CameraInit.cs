@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 
-// The x86 network worker loads the SDK installed with IP Utility Next.
+// Each architecture uses its own verified SDK in the application's network process.
 internal static class CameraInit {
     const string Sdk = "dhnetsdk.dll";
     [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)]
@@ -56,7 +56,7 @@ internal static class CameraInit {
                 return;
             }
         }
-        throw new Exception("IP Utility Next: "+name+" ausente, inacessível ou de versão não validada.");
+        throw new Exception(name==Sdk && Win64?"NetSDK Dahua x64 ausente ou incompatível. Execute Preparar-NetSDK64.ps1 com o pacote oficial.": "IP Utility Next: "+name+" ausente, inacessível ou de versão não validada.");
     }
     static readonly string[] UtilityHashes={"677A68715BEBF1FE9D679C7103EE513D08D806F939E81E9B496BD58AB4A32B36","19BA71C31BF90C69BC9322E5E9FA2E3D220C0E0498E234AC157DDE9D63C14EB1"};
     internal static object Inspect(IEnumerable<string> roots,string name,params string[] hashes){
@@ -72,8 +72,17 @@ internal static class CameraInit {
     }
     [DllImport("kernel32", ExactSpelling=true, CharSet=CharSet.Ansi)]
     static extern IntPtr GetProcAddress(IntPtr module, string name);
+    static bool Win64 {get{return IntPtr.Size==8;}}
+    static string ExpectedHash {get{return Win64?"E5463ED074E8094C2E6A5F2D048E005CE3FF505B3432A746EE645FE556DD3A6E":SdkHash;}}
+    static IEnumerable<string> SdkRoots(){
+        if(!Win64)return Roots();
+        return new[]{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DispositivosEthernet","NetSDK","Win64-92777")};
+    }
+    // Win64 includes a trailing callback pointer and the extended account fields.
+    // tests/NetSDK64.cpp checks this against the matching vendor header.
+    static int QuerySize {get{return Win64?16400:16392;}}
+    static int AccountSize {get{return Win64?480:400;}}
     static bool CheckSdk(){
-        if(IntPtr.Size!=4)return false;
         try {
             LoadSdk();
             return library!=IntPtr.Zero && new[]{"CLIENT_Init","CLIENT_Cleanup","CLIENT_GetLastError","CLIENT_SearchDevicesByIPs","CLIENT_InitDevAccount"}
@@ -82,7 +91,7 @@ internal static class CameraInit {
     }
     internal static object Diagnostics(){
         return new {sdkLoaded=CheckSdk(),bits=IntPtr.Size*8,framework=Environment.Version.ToString(),
-            sdk=Inspect(Roots(),Sdk,SdkHash),utility=Inspect(Roots(),"IP Utility.exe",UtilityHashes)};
+            sdk=Inspect(SdkRoots(),Sdk,ExpectedHash),utility=Inspect(Roots(),"IP Utility.exe",UtilityHashes)};
     }
     internal static void Wizard(){
         WithVerifiedFile(Roots(),"IP Utility.exe",path=>{
@@ -95,26 +104,26 @@ internal static class CameraInit {
     const int initOffset=macOffset+40+32+4+88+48+128+32+128+64+16+16+12+4+64;
     static IntPtr library;
     static void LoadSdk() {
-        if(IntPtr.Size!=4)throw new Exception("O SDK instalado requer o executável de 32 bits.");
+
         if(library==IntPtr.Zero){
-            WithVerifiedFile(Roots(),Sdk,dll=>library=LoadLibraryEx(dll,IntPtr.Zero,0x100|0x1000),SdkHash);
+            WithVerifiedFile(SdkRoots(),Sdk,dll=>library=LoadLibraryEx(dll,IntPtr.Zero,0x100|0x800),ExpectedHash);
         }
     }
     static void OpenSdk(){
         LoadSdk();
         if(library==IntPtr.Zero || !CLIENT_Init(IntPtr.Zero,IntPtr.Zero))
-            throw new Exception("Falha ao carregar o SDK do IP Utility Next.");
+            throw new Exception("Falha ao iniciar o SDK de "+(IntPtr.Size*8)+" bits.");
     }
     internal static void Activate(Input r) {
         OpenSdk();
         try {
-            var query=Sized(8+256*64);
+            var query=Sized(QuerySize);
             BitConverter.GetBytes(1).CopyTo(query,4);
             Put(query,8,64,r.ip);
             int state=-1, reset=0;
             string sdkMac=null;
             Found found=delegate(IntPtr p,IntPtr ctx) {
-                // DEVICE_NET_INFO_EX through szNewPassWord (fixed-width Win32 ABI).
+                // DEVICE_NET_INFO_EX through szNewPassWord (verified common prefix).
                 if(p==IntPtr.Zero || ReadText(p,4,64)!=r.ip || NormalMac(ReadText(p,macOffset,40))!=NormalMac(r.mac)) return;
                 sdkMac=ReadText(p,macOffset,40);
                 reset=Marshal.ReadByte(p,initOffset+1);
@@ -123,7 +132,7 @@ internal static class CameraInit {
             if(!CLIENT_SearchDevicesByIPs(query,found,IntPtr.Zero,r.local,4000) || state<0)
                 throw new Exception("O SDK não confirmou o IP e o MAC na placa selecionada.");
             if(state!=1) throw new Exception(state==2?"Esta câmera já foi inicializada.":"A câmera não anunciou suporte à inicialização.");
-            var input=Sized(4+40+128+128+32+64+4);
+            var input=Sized(AccountSize);
             Put(input,4,40,sdkMac);
             Put(input,44,128,"admin");
             Put(input,172,128,r.password);
@@ -138,7 +147,7 @@ internal static class CameraInit {
             } finally { Array.Clear(input,0,input.Length); }
         } finally { CLIENT_Cleanup(); }
     }
-    // Offsets in DEVICE_NET_INFO_EX for the x86 SDK verified by OpenSdk.
+    // Offsets in DEVICE_NET_INFO_EX for both verified SDKs.
     const int SerialOffset=364, FirmwareOffset=412, DetailOffset=540, HttpPortOffset=796, ExtendedDetailOffset=879;
     internal static DiscoveryResult Search(string local,string[] targets) {
         if(targets==null || targets.Length==0 || targets.Length>1024)throw new Exception("Faixa inválida para o SDK.");
@@ -149,7 +158,7 @@ internal static class CameraInit {
             for(int start=0;start<targets.Length;start+=256){
                 var batch=targets.Skip(start).Take(256).ToArray();
                 var allowed=new HashSet<string>(batch);
-                var query=Sized(8+256*64);
+                var query=Sized(QuerySize);
                 BitConverter.GetBytes(batch.Length).CopyTo(query,4);
                 for(int i=0;i<batch.Length;i++)Put(query,8+i*64,64,batch[i]);
                 Found callback=delegate(IntPtr p,IntPtr context){

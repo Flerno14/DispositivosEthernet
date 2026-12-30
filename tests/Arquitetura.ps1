@@ -1,8 +1,6 @@
 param([Parameter(Mandatory=$true)][string]$Version, [switch]$RequireSdk)
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Versão inválida.' }
-$bundle = Join-Path $PSScriptRoot "../pacote/DispositivosEthernet-$Version.zip"
-$dir = Join-Path ([IO.Path]::GetTempPath()) ("Ethernet-" + [guid]::NewGuid())
 function Read-MachineCode($path) {
     $file = [IO.BinaryReader]::new([IO.File]::OpenRead($path))
     try {
@@ -12,34 +10,25 @@ function Read-MachineCode($path) {
         $file.ReadUInt16()
     } finally { $file.Dispose() }
 }
-function Read-Diagnostics($path) {
-    $data = (& $path --diagnostico | Out-String) | ConvertFrom-Json
-    if ($LASTEXITCODE -ne 0 -or $data.uiBits -ne 64 -or $data.bits -ne 64) { throw 'Falha no motor x64.' }
-    return $data
-}
-try {
-    Expand-Archive -LiteralPath $bundle -DestinationPath $dir
-    $main = Join-Path $dir "DispositivosEthernet-$Version.exe"
-    $helper = Join-Path $dir "DispositivosEthernet-SDK32-$Version.exe"
-    if ((Read-MachineCode $main) -ne 0x8664 -or (Read-MachineCode $helper) -ne 0x14c) { throw 'Arquitetura incorreta.' }
-    $info = Read-Diagnostics $main
-    $info | ConvertTo-Json -Compress
-    if ($info.sdkHost.state -notlike '32 bits*' -or ($RequireSdk -and !$info.sdkHost.ok)) { throw 'Falha no auxiliar.' }
-    $blocked = ('{"op":"links"}' | & $helper --sdk32 | Out-String) | ConvertFrom-Json
-    if ($blocked.ok -ne $false -or $blocked.phase -ne 'before_send') { throw 'Auxiliar aceitou operação geral.' }
-    foreach ($request in @('{"op":"initialize"}','{"op":"scan","range":"invalid"}')) {
-        $blocked = ($request | & $main --rede | Out-String) | ConvertFrom-Json
-        if ($blocked.ok -ne $false -or $blocked.error -notlike '*auxiliar SDK*') { throw 'Motor aceitou operação x86.' }
+foreach ($arch in 'x64','x86') {
+    $dir = Join-Path ([IO.Path]::GetTempPath()) ("Ethernet-" + [guid]::NewGuid())
+    $name="DispositivosEthernet-$Version-$arch.exe"
+    $exe=Join-Path $dir $name
+    $bits=if($arch -eq 'x64'){64}else{32}
+    $code=if($bits -eq 64){0x8664}else{0x14c}
+    try {
+        [void][IO.Directory]::CreateDirectory($dir)
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot "../pacote/$name") -Destination $exe
+        if((Read-MachineCode $exe) -ne $code){throw "PE incorreto em $arch"}
+        $result=(& $exe --diagnostico | Out-String) | ConvertFrom-Json
+        if($LASTEXITCODE -or $result.uiBits -ne $bits -or $result.bits -ne $bits){throw "Motor incompatível em $arch"}
+        if ($RequireSdk -and !($result.sdkLoaded -and $result.sdk.ok -and $result.sdkHost.ok)){throw "SDK ausente em $arch"}
+        $links = ('{"op":"links"}' | & $exe --rede | Out-String) | ConvertFrom-Json
+        if($LASTEXITCODE -or !$links.ok){throw "Consulta local falhou em $arch"}
+        if(@(Get-ChildItem -LiteralPath $dir -Force).Count -ne 1){throw "Arquivos inesperados em $arch"}
+        "$arch OK - interface $($result.uiBits), motor $($result.bits), SDK $($result.sdk.version), carregado $($result.sdkLoaded)"
+    } finally {
+        if(Test-Path -LiteralPath $exe){Remove-Item -LiteralPath $exe}
+        if(Test-Path -LiteralPath $dir){[IO.Directory]::Delete($dir)}
     }
-    Remove-Item -LiteralPath $helper
-    if ((Read-Diagnostics $main).sdkHost.state -notlike '*mesma pasta*') { throw 'Ausência não detectada.' }
-    [IO.File]::WriteAllText($helper,'invalid')
-    if ((Read-Diagnostics $main).sdkHost.state -notlike '*incompat*') { throw 'Divergência não detectada.' }
-    'OK - x64, x86, isolamento, ausência e integridade.'
-} finally {
-    foreach ($name in @("DispositivosEthernet-$Version.exe","DispositivosEthernet-SDK32-$Version.exe",'LEIA-ME.txt')) {
-        $path = Join-Path $dir $name
-        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
-    }
-    if (Test-Path -LiteralPath $dir) { [IO.Directory]::Delete($dir) }
 }

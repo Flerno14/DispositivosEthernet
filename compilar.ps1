@@ -1,4 +1,4 @@
-param([string]$Certificado)
+param([string]$Certificado,[ValidateSet("x64","x86","ambas")][string]$Arquitetura="ambas")
 $ErrorActionPreference = 'Stop'
 function Set-ReleaseSignature([string]$Path) {
     if (!$Certificado) { return }
@@ -26,34 +26,18 @@ try {
     $common = @('/nologo','/codepage:65001','/nowarn:0649','/r:System.Windows.Forms.dll','/r:System.Web.Extensions.dll')
     & $compiler @common /target:library /platform:anycpu /out:Rede.dll @sources
     if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar o componente de rede.' }
-    $helper = "DispositivosEthernet-SDK32-$version.exe"
-    $msvc = rustc -vV | Select-String 'host:.*-msvc'
-    $sdkExe = "Sdk32.exe"
-    & $compiler @common /target:exe /platform:x86 /define:SDK32 /main:Engine /out:Sdk32.exe @sources
-    if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar o auxiliar SDK x86.' }
-    # A assinatura altera os bytes. O executável principal verifica o hash final.
-    Set-ReleaseSignature $sdkExe
-    # Um arquivo recém-compilado pode estar ocupado durante a inspeção do Windows.
-    $limit = (Get-Date).AddSeconds(240)
-    while ($true) {
-        try {
-            $hash = (Get-FileHash -LiteralPath $sdkExe -ErrorAction Stop).Hash
-            break
-        } catch {
-            if ((Get-Date) -ge $limit -or !(Test-Path -LiteralPath $sdkExe)) { throw }
-            Start-Sleep -Seconds 2
-        }
+    $abi = if ((rustc -vV | Select-String 'host:.*-msvc')) { 'msvc' } else { 'gnu' }
+    foreach ($arch in @('x64','x86')) {
+        if ($Arquitetura -ne 'ambas' -and $Arquitetura -ne $arch) {continue}
+        $cpu = if ($arch -eq 'x64') {'x86_64'} else {'i686'}
+        $target = "$cpu-pc-windows-$abi"
+        $exe = "pacote\DispositivosEthernet-$version-$arch.exe"
+        cargo build --target $target --locked
+        if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar $arch." }
+        Copy-Item -LiteralPath "target\$target\debug\ethernet.exe" -Destination $exe
+        Set-ReleaseSignature $exe
     }
-    [IO.File]::WriteAllText("$PSScriptRoot\Sdk32.sha256",$hash)
-    $target = if ($msvc) { 'x86_64-pc-windows-msvc' } else { 'x86_64-pc-windows-gnu' }
-    cargo build --target $target --locked
-    if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar a interface Rust.' }
-    Copy-Item -LiteralPath "target\$target\debug\ethernet.exe" -Destination (Join-Path $package.FullName "DispositivosEthernet-$version.exe")
-    Set-ReleaseSignature "pacote\DispositivosEthernet-$version.exe"
-    Copy-Item -LiteralPath $sdkExe -Destination "target\$target\debug\$helper"
-    Copy-Item -LiteralPath $sdkExe -Destination "pacote\$helper"
-    Compress-Archive -LiteralPath "pacote\DispositivosEthernet-$version.exe","pacote\$helper",LEIA-ME.txt -DestinationPath "pacote\DispositivosEthernet-$version.zip" -Force
-    Compress-Archive -Path src,tests,*.cs,Cargo.toml,Cargo.lock,compilar.ps1,versao.ps1,Preparar-RTSP.ps1,build.rs,LEIA-ME.txt -DestinationPath (Join-Path $package.FullName "Codigo-fonte-$version.zip") -Force
+    Compress-Archive -Path src,tests,*.cs,Cargo.toml,Cargo.lock,compilar.ps1,versao.ps1,Preparar-RTSP.ps1,Preparar-NetSDK64.ps1,build.rs,LEIA-ME.txt -DestinationPath (Join-Path $package.FullName "Codigo-fonte-$version.zip") -Force
     Copy-Item -LiteralPath LEIA-ME.txt -Destination $package.FullName
 } finally {
     Pop-Location
