@@ -26,6 +26,18 @@ try {
     $common = @('/nologo','/codepage:65001','/nowarn:0649','/r:System.Windows.Forms.dll','/r:System.Web.Extensions.dll')
     & $compiler @common /target:library /platform:anycpu /out:Rede.dll @sources
     if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar o componente de rede.' }
+    # Apenas na máquina de compilação. O usuário final não precisa de internet.
+    $ff = Join-Path $env:LOCALAPPDATA 'DispositivosEthernet\video\9.0.2\ffmpeg.exe'
+    if (!(Test-Path -LiteralPath $ff)) { & "$PSScriptRoot\Preparar-RTSP.ps1" }
+    if ((Get-FileHash -LiteralPath $ff).Hash -ne '3256173F3F8BFFD7DF12227C68ADF68025EDB1832273A9530688A7BB1ED8EDEC') {throw 'FFmpeg de origem inválido.'}
+    $inFile=[IO.File]::OpenRead($ff)
+    try {
+        $outFile=[IO.File]::Create("$PSScriptRoot\ffmpeg.gz")
+        try {
+            $gz=[IO.Compression.GZipStream]::new($outFile,[IO.Compression.CompressionLevel]::Optimal)
+            try { $inFile.CopyTo($gz) } finally { $gz.Dispose() }
+        } finally { $outFile.Dispose() }
+    } finally { $inFile.Dispose() }
     $abi = if ((rustc -vV | Select-String 'host:.*-msvc')) { 'msvc' } else { 'gnu' }
     foreach ($arch in @('x64','x86')) {
         if ($Arquitetura -ne 'ambas' -and $Arquitetura -ne $arch) {continue}

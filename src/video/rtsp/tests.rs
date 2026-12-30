@@ -66,7 +66,7 @@ fn sample(hevc: bool) -> Vec<Vec<u8>> {
     sample_size(hevc, "color=c=red:s=160x96:r=15")
 }
 fn sample_size(hevc: bool, source: &str) -> Vec<Vec<u8>> {
-    let exe = executable().unwrap();
+    let exe = prepare().unwrap();
     let mut file = OpenOptions::new()
         .read(true)
         .share_mode(1)
@@ -246,12 +246,12 @@ fn playback(hevc: bool) {
     assert!(p.stream.is_none() && p.texture.is_none() && p.password.is_empty());
 }
 #[test]
-#[ignore = "Requer o FFmpeg preparado para RTSP"]
+#[ignore = "Vídeo sintético com o FFmpeg incorporado"]
 fn loopback_h264() {
     playback(false);
 }
 #[test]
-#[ignore = "Requer o FFmpeg preparado para RTSP"]
+#[ignore = "Vídeo sintético com o FFmpeg incorporado"]
 fn loopback_h265() {
     playback(true);
 }

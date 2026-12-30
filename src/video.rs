@@ -427,7 +427,7 @@ impl App {
                     });
                     }
                     if p.rtsp{
-                        if !rtsp::installed(){ui.colored_label(NEW_DEVICE,"Execute Preparar-RTSP.ps1 para habilitar o vídeo RTSP em Windows 64 bits.");}
+                        rtsp::preparation_ui(ui);
                         if let Err(reason)=rtsp::path(p){ui.colored_label(NEW_DEVICE,reason);}
                         caption(ui,"Codec automático · TCP · sem áudio. Use em rede confiável. O RTSP não criptografa o vídeo.");
                     }else{caption(ui,"Use o perfil configurado como MJPEG ou escolha Fotos para atualizações periódicas.");}
@@ -443,7 +443,7 @@ impl App {
                 });
                 if !p.notice.is_empty(){ui.add(egui::Label::new(&p.notice).truncate()).on_hover_text(&p.notice);}
                 ui.horizontal_wrapped(|ui|{
-                    if primary(ui,"Iniciar visualização",link.usable()&&!p.user.trim().is_empty()&&!p.password.is_empty() && (!p.rtsp || (rtsp::path(p).is_ok() && rtsp::installed()))){
+                    if primary(ui,"Iniciar visualização",link.usable()&&!p.user.trim().is_empty()&&!p.password.is_empty() && (!p.rtsp || (rtsp::path(p).is_ok() && rtsp::ready()))){
                         p.stats.begin();let stream=if p.rtsp{rtsp::start(p,&link,ctx.clone())}else{
                         let req=json!({"op":"video","adapter":link.id,"local":link.ip,"url":p.device.web,"mode":"web","previous":p.device.ip,"user":p.user.trim(),"password":p.password,"channel":p.channel,"stream":p.profile});
                         Stream::start(req,ctx.clone(),p.small)};

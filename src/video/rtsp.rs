@@ -12,7 +12,9 @@ use std::{
 use windows_sys::Win32::Security::Cryptography::*;
 
 const SHA: &str = "3256173f3f8bffd7df12227c68adf68025edb1832273a9530688a7bb1ed8edec";
-const MISSING:&str="Componente RTSP indisponível. Execute Preparar-RTSP.ps1 neste perfil do Windows 64 bits ou use CGI.";
+const FFMPEG_GZ: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/ffmpeg.gz"));
+const SIZE: u64 = 105423872;
+const MISSING:&str="Não foi possível acessar o FFmpeg no perfil local. Verifique espaço, permissões e notificações de segurança.";
 const INTERRUPTED: &str =
     "Sem vídeo RTSP. Confira acesso, canal, perfil, porta e caminho da câmera.";
 
@@ -20,24 +22,125 @@ fn executable() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA")
         .map(|p| PathBuf::from(p).join(r"DispositivosEthernet\video\9.0.2\ffmpeg.exe"))
 }
-pub(crate) fn diagnosis() -> String {
-    let Some(path) = executable() else {
-        return "Pasta local indisponível".into();
-    };
-    match File::open(path) {
-        Ok(mut f) => {
-            if verify(&mut f).is_ok() {
-                "9.0.2 · SHA-256 validado".into()
-            } else {
-                "Arquivo não validado".into()
-            }
+fn supported() -> bool {
+    #[cfg(target_pointer_width = "32")]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn IsWow64Process(process: isize, wow: *mut i32) -> i32;
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "Não localizado".into(),
-        Err(_) => "Arquivo inacessível".into(),
+        let mut wow = 0;
+        unsafe { IsWow64Process(-1, &mut wow) != 0 && wow != 0 }
+    }
+    #[cfg(target_pointer_width = "64")]
+    {
+        true
     }
 }
-pub(super) fn installed() -> bool {
-    executable().is_some_and(|p| p.is_file())
+fn validated(path: &std::path::Path) -> Result<File, String> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(path)
+        .map_err(|_| MISSING)?;
+    if file.metadata().map_err(|_| MISSING)?.len() != SIZE {
+        return Err("FFmpeg com tamanho inesperado. Reprodução bloqueada.".into());
+    }
+    verify(&mut file)?;
+    Ok(file)
+}
+fn provision(path: &std::path::Path) -> Result<(), String> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock().map_err(|_| MISSING)?;
+    if path.try_exists().map_err(|_| MISSING)? {
+        return validated(path).map(drop);
+    }
+    let dir = path.parent().ok_or(MISSING)?;
+    std::fs::create_dir_all(dir).map_err(|_| MISSING)?;
+    let temp = dir.join(format!(
+        "ffmpeg-{}-{}.tmp",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let mut output = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .share_mode(0)
+        .open(&temp)
+        .map_err(|_| MISSING)?;
+    let result = (|| {
+        let mut input = flate2::read::GzDecoder::new(FFMPEG_GZ).take(SIZE + 1);
+        let written = std::io::copy(&mut input, &mut output).map_err(|_| MISSING)?;
+        if written != SIZE {
+            return Err("FFmpeg incorporado incompleto.".into());
+        }
+        output.sync_all().map_err(|_| MISSING)?;
+        drop(output);
+        drop(validated(&temp)?);
+        // Publish atomically without overwriting another instance's verified file.
+        match std::fs::hard_link(&temp, path) {
+            Ok(()) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(_) => return Err(MISSING.into()),
+        }
+        validated(path).map(drop)
+    })();
+    let _ = std::fs::remove_file(temp);
+    result
+}
+fn prepare() -> Result<PathBuf, String> {
+    if !supported() {
+        return Err("O RTSP exige Windows de 64 bits. Use o vídeo CGI.".into());
+    }
+    let path = executable().ok_or(MISSING)?;
+    provision(&path)?;
+    Ok(path)
+}
+pub(crate) fn diagnosis() -> String {
+    match prepare() {
+        Ok(_) => "9.0.2 · incorporado · SHA-256 validado".into(),
+        Err(e) => e,
+    }
+}
+enum Preparation {
+    Idle,
+    Running,
+    Done(Result<(), String>),
+}
+static STATUS: Mutex<Preparation> = Mutex::new(Preparation::Idle);
+pub(super) fn ready() -> bool {
+    matches!(*STATUS.lock().unwrap(), Preparation::Done(Ok(())))
+}
+pub(super) fn preparation_ui(ui: &mut egui::Ui) {
+    let mut status = STATUS.lock().unwrap();
+    if matches!(*status, Preparation::Idle) {
+        *status = Preparation::Running;
+        let ctx = ui.ctx().clone();
+        std::thread::spawn(move || {
+            let result = prepare().map(drop);
+            *STATUS.lock().unwrap() = Preparation::Done(result);
+            ctx.request_repaint();
+        });
+    }
+    match &*status {
+        Preparation::Running => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Preparando o FFmpeg incorporado…");
+            });
+        }
+        Preparation::Done(Err(e)) => {
+            ui.colored_label(NEW_DEVICE, e);
+            if supported() && ui.button("Verificar novamente").clicked() {
+                *status = Preparation::Idle;
+                ui.ctx().request_repaint();
+            }
+        }
+        _ => {}
+    }
 }
 
 // The file stays locked against replacement until the decoder starts.
@@ -261,12 +364,10 @@ pub(super) fn start(p: &Preview, link: &Link, ctx: egui::Context) -> Result<Stre
         return Err("A rota do Windows usa outra interface. Confira a conexão selecionada.".into());
     }
     let exe = executable().ok_or(MISSING)?;
-    let mut file = OpenOptions::new()
-        .read(true)
-        .share_mode(1)
-        .open(&exe)
-        .map_err(|_| MISSING)?;
-    verify(&mut file)?;
+    if !exe.try_exists().map_err(|_| MISSING)? {
+        prepare()?;
+    }
+    let _lock = validated(&exe)?;
     let child = decoder(&exe, p.small)
         .spawn()
         .map_err(|_| "O Windows não iniciou o decodificador RTSP.")?;
