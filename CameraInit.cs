@@ -8,7 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 
 // Each architecture uses its own verified SDK in the application's network process.
-internal static class CameraInit {
+internal static partial class CameraInit {
     const string Sdk = "dhnetsdk.dll";
     [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern IntPtr LoadLibraryEx(string file, IntPtr reserved, uint flags);

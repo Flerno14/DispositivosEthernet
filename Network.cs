@@ -63,7 +63,15 @@ public class DiscoveryResult {
  public readonly List<Device> Devices=new List<Device>();
  // IP-only observations are not identities. Attach them only when unambiguous.
  internal void Consolidate(IEnumerable<Device> observations){
-  foreach(var group in observations.GroupBy(d=>d.IP)){
+  // Keep live duplicates and conflicting IPs. Suppress only a cache-only alias
+  // when the SDK has just confirmed this MAC and a serial at another address.
+  var all=observations.ToList();
+  var verified=new HashSet<string>(all.Where(d=>d.Source=="SDK Intelbras/Dahua" &&
+      d.Info.ContainsKey("serial") && !String.IsNullOrWhiteSpace(d.Info["serial"]))
+      .Select(d=>MacVerification.Normalize(d.MAC)).Where(m=>m!=""));
+  foreach(var group in all.GroupBy(d=>d.IP)){
+   if(group.All(d=>d.Source=="Cache ARP") && group.Select(d=>d.Identity).Distinct().Count()==1 &&
+      verified.Contains(MacVerification.Normalize(group.First().MAC)))continue;
    var identified=group.Where(d=>MacVerification.Normalize(d.MAC)!="").GroupBy(d=>d.Identity).ToList();
    bool conflict=identified.Count>1;
    if(conflict)Warnings.Add("Possível conflito de IP em "+group.Key+" ("+identified.Count+" MACs).");

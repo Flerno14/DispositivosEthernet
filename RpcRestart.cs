@@ -233,7 +233,7 @@ internal sealed class RpcRestart {
             if(!String.Equals(sn,r.serial,StringComparison.OrdinalIgnoreCase))
                 throw new Exception("A série mudou antes da verificação de mídia.");
             string card;
-            try{card=rpc.Card();}catch{return new {ip=r.previous,card="unsupported"};}
+            try{card=rpc.Card();}catch{return CameraInit.StorageFallback(r);}
             if(card==""||card=="error")return new {ip=r.previous,card=card==""?"absent":"error"};
             try{
                 var first=ParseTime(Text(rpc.Info("global.getCurrentTime"),"time"));
@@ -298,13 +298,14 @@ internal sealed class RpcRestart {
             try{schedule=Schedule(Get(rpc.MediaQuery("configManager.getConfig",new {name="AutoMaintain"},null),"table") as Map);}catch{}
             var events=new System.Collections.Generic.List<object>();
             bool logs=false,limited=false;
-            string clock="",pc="",since="",localSince="";
+            string clock="",pc="",since="",localSince="",clockWarning="";
             object obj=null,token=null;
             try{
                 DateTime now=ParseTime(Text(rpc.Info("global.getCurrentTime"),"time"));
                 DateTime here=DateTime.Now;
                 if(now.Year<2000)throw new InvalidDataException();
                 var start=now.AddHours(-r.eventHours);
+                clockWarning=global::Request.ClockNotice((now-here).TotalSeconds);
                 since=Stamp(start);clock=Stamp(now);pc=Stamp(here);localSince=Stamp(here.AddHours(-r.eventHours));
                 obj=rpc.MediaHandle("log.factory.instance");
                 var condition=new Map{{"StartTime",since},{"EndTime",clock}};
@@ -334,7 +335,7 @@ internal sealed class RpcRestart {
                     rpc.ReleaseMedia("log.destroy",obj);
                 }
             }
-            return new {ip=r.previous,clock,pc,since,localSince,schedule,logs,limited,events};
+            return new {ip=r.previous,clock,pc,clockWarning,since,localSince,schedule,logs,limited,events};
         }finally{rpc.ReleaseMedia("global.logout",null);}
     }
 }

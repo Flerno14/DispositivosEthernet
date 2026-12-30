@@ -173,6 +173,9 @@ impl Check {
                 Some("growing" | "short") => format!("Gravação avançou até {}", stamp("until")),
                 Some("absent") => "Cartão não identificado".into(),
                 Some("error") => "Sem escrita ou em verificação".into(),
+                Some(code) if restart::storage_note(code).is_some() => {
+                    restart::storage_note(code).unwrap().into()
+                }
                 Some("unsupported") => {
                     "Consulta indisponível. Confira suporte e permissões.".into()
                 }
@@ -359,15 +362,25 @@ mod tests {
     }
     #[test]
     fn timeline_checks_identity_then_reads_without_reboot() {
-        let mut h=begin();
-        h.timeline=Some(timeline::Timeline::new());
-        let q=h.accept(Reply{op:"return_status".into(),result:Ok(sample())}).unwrap();
-        assert_eq!(q["op"],"timeline");
-        assert_eq!(q["eventHours"],24);
-        assert_eq!(q["allEvents"],false);
+        let mut h = begin();
+        h.timeline = Some(timeline::Timeline::new());
+        let q = h
+            .accept(Reply {
+                op: "return_status".into(),
+                result: Ok(sample()),
+            })
+            .unwrap();
+        assert_eq!(q["op"], "timeline");
+        assert_eq!(q["eventHours"], 24);
+        assert_eq!(q["allEvents"], false);
         assert!(h.password.is_empty());
-        let data=json!({"ip":"192.0.2.8","schedule":"Desativado","logs":true,"events":[]});
-        assert!(h.accept(Reply{op:"timeline".into(),result:Ok(data)}).is_none());
+        let data = json!({"ip":"192.0.2.8","schedule":"Desativado","logs":true,"events":[]});
+        assert!(h
+            .accept(Reply {
+                op: "timeline".into(),
+                result: Ok(data)
+            })
+            .is_none());
         assert!(h.ok && h.summary().contains("Desativado"));
     }
     #[test]

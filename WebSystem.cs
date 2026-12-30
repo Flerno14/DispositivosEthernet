@@ -91,7 +91,7 @@ internal static partial class WebCamera {
         Func<double?> difference=()=>{try{return Math.Round((clock()-DateTime.Now).TotalSeconds,1);}catch(Exception){return null;}};
         if(r.op=="ntp_review"){
             var delta=difference();
-            return new {ip=endpoint.Host,model,serial,ntp=current,clock="Diferença local para o PC "+(delta.HasValue?delta+" s":"indisponível")+". Confira os fusos. Sincronismo com o servidor não comprovado."};
+            return new {ip=endpoint.Host,model,serial,ntp=current,clock=global::Request.ClockNotice(delta)+"Diferença local para o PC "+(delta.HasValue?delta+" s":"indisponível")+". Confira os fusos. Sincronismo com o servidor não comprovado."};
         }
         if(r.op=="ntp_apply"){
             if(!current.Same(r.originalNtp) || r.ntp==null)
@@ -107,7 +107,7 @@ internal static partial class WebCamera {
         var observed=clock();
         var offset=(observed-DateTime.Now).TotalSeconds;
         if(r.op=="clock_review")return new {ip=endpoint.Host,model,serial,ntpActive=current.enabled,
-            clock="Hora local da câmera: "+observed.ToString("yyyy-MM-dd HH:mm:ss")+" · Diferença para o PC: "+
+            clock=global::Request.ClockNotice((observed-DateTime.Now).TotalSeconds)+"Hora local da câmera: "+observed.ToString("yyyy-MM-dd HH:mm:ss")+" · Diferença para o PC: "+
             Math.Round((observed-DateTime.Now).TotalSeconds)+" s · NTP "+(current.enabled?"ativo":"inativo")};
         if(r.op!="sync_clock" || current.enabled)
             throw new Exception("Sincronismo manual bloqueado. Confira o modo NTP da câmera.");

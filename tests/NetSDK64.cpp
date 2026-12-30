@@ -26,3 +26,11 @@ FIELD(nHttpPort,796);
 FIELD(byInitStatus,876);
 FIELD(byPwdResetWay,877);
 FIELD(szNewDetailType,879);
+
+static_assert(sizeof(DEVICE_NET_INFO_EX2)==7328);
+static_assert(sizeof(NET_IN_MODIFY_IP)==19492);
+static_assert(offsetof(NET_IN_MODIFY_IP,stuDevNetInfo)==4);
+FIELD(bDhcpEn,274);
+FIELD(szUserName,764);
+FIELD(szPassWord,780);
+static_assert(sizeof(DH_SDCARD_STATE)==3076);

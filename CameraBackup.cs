@@ -89,7 +89,7 @@ internal static class CameraBackup {
     }
     internal static byte[] ReadBinary(Stream stream,long length,string type,bool cgi=false){
         string mime=(type??"").Split(';')[0].Trim().ToLowerInvariant();
-        if(mime!="application/octet-stream" && mime!="application/zip" && mime!="application/x-gzip" && mime!="application/gzip" && mime!="application/x-binary")
+        if(!(cgi && mime=="application/binarytet-stream") && mime!="application/octet-stream" && mime!="application/zip" && mime!="application/x-gzip" && mime!="application/gzip" && mime!="application/x-binary")
             throw new Exception("O modelo não retornou um formato binário aceito pelo piloto.");
         if(length>Limit || length==0)throw new Exception("Arquivo vazio ou acima de 16 MiB.");
         var watch=System.Diagnostics.Stopwatch.StartNew();

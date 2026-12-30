@@ -45,7 +45,7 @@ internal static class CameraSystem {
         if(r.op=="clock_review"){
             string mode=(string)clock.Element(Net.T+"DateTimeType");
             return new {ip=endpoint.Host,serial=serial,model=(string)device.Element(Net.D+"Model"),firmware=(string)device.Element(Net.D+"FirmwareVersion"),
-                ntpActive=mode!="Manual",clock="Hora da câmera: "+observed.ToString("yyyy-MM-dd HH:mm:ss")+" UTC · Diferença para o PC: "+Math.Round(offset.TotalSeconds)+" s · Modo atual: "+mode};
+                ntpActive=mode!="Manual",clock=Request.ClockNotice(offset.TotalSeconds)+"Hora da câmera: "+observed.ToString("yyyy-MM-dd HH:mm:ss")+" UTC · Diferença para o PC: "+Math.Round(offset.TotalSeconds)+" s · Modo atual: "+mode};
         }
         if(reboot){
             Request.CheckRestart((string)device.Element(Net.D+"Model"),(string)device.Element(Net.D+"FirmwareVersion"));

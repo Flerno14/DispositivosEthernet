@@ -262,6 +262,8 @@ fn structured_phase_only() {
 }
 fn needs_sdk(r: &Value) -> bool {
     r["sdkRestart"] == true
+        || r["sdkNetwork"] == true
+        || r["op"] == "media_check"
         || r["op"] == "return_status"
         || (r["op"] == "camera_backup" && r["sdkBackup"] == true)
         || r["op"] == "compatibility"
@@ -338,6 +340,11 @@ fn sdk_routes() {
     }
     use serde_json::json;
     assert!(needs_sdk(&json!({"op":"initialize"})));
+    assert!(needs_sdk(&json!({"op":"media_check"})));
+    for op in ["ports", "apply"] {
+        assert!(needs_sdk(&json!({"op":op,"sdkNetwork":true})));
+        assert!(!needs_sdk(&json!({"op":op,"sdkNetwork":false})));
+    }
     assert!(needs_sdk(&json!({"op":"camera_backup","sdkBackup":true})));
     assert!(!needs_sdk(&json!({"op":"camera_backup","sdkBackup":false})));
     assert!(needs_sdk(&json!({"op":"compatibility"})));

@@ -153,6 +153,16 @@ pub(super) fn media_request(mut probe: Value, user: String, password: String) ->
     probe["password"] = json!(password);
     probe
 }
+pub(super) fn storage_note(code: &str) -> Option<&'static str> {
+    match code {
+        "no_sd" => Some("SDK · nenhum cartão detectado. Confira o encaixe e a compatibilidade."),
+        "no_disks" => Some("SDK · nenhum disco listado. Presença do cartão não confirmada."),
+        "sd_present" => Some("SDK · cartão detectado. Gravação não confirmada."),
+        "sd_unknown" => Some("SDK · cartão listado, estado indisponível."),
+        "disks" => Some("SDK · armazenamento listado, tipo e gravação não confirmados."),
+        _ => None,
+    }
+}
 pub(super) fn report_media(reply: Reply, ip: &str) -> (bool, String) {
     let Some(data) = reply
         .result
@@ -177,6 +187,7 @@ pub(super) fn report_media(reply: Reply, ip: &str) -> (bool, String) {
         .filter(|s| s.len() == 19 && s.bytes().all(|b| b.is_ascii_digit() || b" :-".contains(&b)))
         .unwrap_or("");
     let card = match data["card"].as_str() {
+        Some(code) if storage_note(code).is_some() => storage_note(code).unwrap().into(),
         Some("growing" | "short") => format!("Gravação avançou até {until}"),
         Some("error") => "Cartão sem escrita disponível ou em verificação".into(),
         Some("absent") => "Cartão não identificado".into(),

@@ -6,14 +6,14 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 
 async function test(arch) {
-  const file = path.join(__dirname, "../pacote/DispositivosEthernet-6.15.1-"+arch+".exe");
+  const file = path.join(__dirname, "../pacote/DispositivosEthernet-6.15.2-"+arch+".exe");
   const proc = spawn(file,["--rede"],{windowsHide:true});
   const lines = createInterface({input:proc.stdout})[Symbol.asyncIterator]();
   const ask = async q => {
     proc.stdin.write(JSON.stringify(q)+"\n");
     return JSON.parse((await lines.next()).value);
   };
-  let hits=0, ignore=false, last=[];
+  let hits=0, ignore=false, last=[],legacy=false,failCaps=false,unqualified=0;
   const profile={Compression:"H.265",Width:1920,Height:1080,FPS:25,BitRate:2560,BitRateControl:"CBR"};
   const prefix="Encode[0].ExtraFormat[0].Video.";
   const server=http.createServer((req,res)=>{
@@ -26,6 +26,9 @@ async function test(arch) {
     switch(query.get("action")){
     case "getSystemInfo":return res.end("serialNumber=SIM001\r\n");
     case "getConfigCaps":{
+      if(failCaps){res.writeHead(403);return res.end();}
+      if(legacy && query.has("channel")){res.writeHead(400);return res.end("Error");}
+      if(!query.has("channel"))unqualified++;
       const caps={CompressionTypes:"H.264,H.265",ResolutionTypes:"1080P,720P",FPSMax:25,"CustomBitRateRange[0]":32,"CustomBitRateRange[1]":8192};
       return res.end(Object.entries(caps).map(([k,v])=>"caps[0].ExtraFormat[0].Video."+k+"="+v).join("\r\n"));
     }
@@ -49,6 +52,14 @@ async function test(arch) {
     const base={op:"encoder_review",user:"tester",password:"simulated",mode:"web",local:l.ip,adapter:l.id,previous:l.ip,url:"http://"+l.ip+":"+server.address().port+"/",serial:"SIM001",stream:1};
     const read=await ask(base);
     assert(read.ok,read.error);
+    assert.equal(unqualified,0);
+    legacy=true;
+    assert.deepEqual((await ask(base)).data.profile,read.data.profile);
+    assert.equal(unqualified,1);
+    failCaps=true;
+    assert.equal((await ask(base)).ok,false);
+    assert.equal(unqualified,1);
+    failCaps=false;
     const before=read.data.profile.current;
     assert.deepEqual(before,{codec:"H.265",size:"1920x1080",fps:25,rate:2560});
     const next={codec:"H.264",size:"1280x720",fps:15,rate:1024};

@@ -634,7 +634,8 @@ impl App {
         let key = favorites::normalized_mac(&mac).unwrap_or_default();
         let mut serial = self.inventory.known_serial(&key).to_owned();
         let method = self.maintenance.restart_method();
-        let unconfirmed = matches!(op.as_str(), "reboot" | "initialize") && reply.result.as_ref().is_err_and(|e| !e.before_send);
+        let unconfirmed = matches!(op.as_str(), "reboot" | "initialize")
+            && reply.result.as_ref().is_err_and(|e| !e.before_send);
         let result = self.accept_reply(reply);
         if serial.is_empty() {
             serial = self.inventory.known_serial(&key).to_owned();
@@ -1132,6 +1133,54 @@ mod tests {
         a.request("verify_mac");
         assert_eq!(rx.try_recv().unwrap()["password"], "fresh");
         assert!(a.retry_password.is_empty());
+    }
+    #[test]
+    fn sdk_network_review_send_and_readback() {
+        let mut app = setup();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.bridge.tx = tx;
+        app.links.push(Link {
+            id: "test".into(),
+            ip: "192.0.2.3".into(),
+            up: true,
+            ..Default::default()
+        });
+        app.devices[0].info.insert("serial".into(), "SIM".into());
+        app.devices[0].outside = true;
+        app.user = "test".into();
+        app.password = "sample".into();
+        app.request("sdk_ports");
+        let request = rx.try_recv().unwrap();
+        assert_eq!(request["op"], "ports");
+        assert_eq!(request["sdkNetwork"], true);
+        assert!(request["password"].is_null());
+        let mac = app.devices[0].mac.clone();
+        app.accept_reply(Reply{op:"ports".into(),result:Ok(json!([{"token":"sdk:test","mac":mac,"label":"SDK","address":"10.0.0.11","prefix":24,"gateway":"10.0.0.1","dhcp":false,"multiple":false}]))}).unwrap();
+        app.gateway = "192.0.2.1".into();
+        app.address = "192.0.2.8".into();
+        let mut cached = device(1, 8);
+        cached.ip = app.address.clone();
+        cached.source = "Cache ARP".into();
+        app.devices.push(cached);
+        app.request("apply");
+        let write = rx.try_recv().unwrap();
+        assert_eq!(write["serial"], "SIM");
+        assert_eq!(write["sdkNetwork"], true);
+        assert_eq!(write["token"], "sdk:test");
+        assert!(!write["occupied"]
+            .as_array()
+            .unwrap()
+            .contains(&write["address"]));
+        app.accept_reply(Reply {
+            op: "apply".into(),
+            result: Ok(json!({"mac":mac,"reboot":false,"uncertain":false})),
+        })
+        .unwrap();
+        let verify = rx.try_recv().unwrap();
+        assert_eq!(verify["op"], "verify_mac");
+        assert_eq!(verify["token"], "sdk:test");
+        assert_eq!(verify["gateway"], "192.0.2.1");
+        assert_eq!(verify["mode"], "web");
     }
     #[test]
     fn occupied_destination_never_queued() {

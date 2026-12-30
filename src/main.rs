@@ -364,7 +364,7 @@ impl App {
         self.edit_access = false;
         let p = &self.ports[i];
         self.address = p.address.clone();
-        self.dhcp = p.dhcp.unwrap_or(false);
+        self.dhcp = !p.token.starts_with("sdk:") && p.dhcp.unwrap_or(false);
         self.mask = p
             .prefix
             .filter(|n| (1..=32).contains(n))
@@ -372,7 +372,26 @@ impl App {
             .unwrap_or_default();
         self.gateway = p.gateway.clone().unwrap_or_default();
     }
+    fn own_sdk_cache(port: &Port, d: &Device) -> bool {
+        port.token.starts_with("sdk:")
+            && d.source == "Cache ARP"
+            && !d.blocked()
+            && favorites::normalized_mac(&port.mac)
+                .is_some_and(|m| favorites::normalized_mac(&d.mac).as_ref() == Some(&m))
+    }
     fn destination_error(&self, port: &Port) -> Option<String> {
+        if port.token.starts_with("sdk:") {
+            if self.dhcp || self.address.trim() == port.address || self.gateway.trim().is_empty() {
+                return Some("Informe um novo IP fixo e o gateway da rede selecionada.".into());
+            }
+            if self.user.trim().is_empty()
+                || self.password.is_empty()
+                || self.user.len() > 15
+                || self.password.len() > 15
+            {
+                return Some("Confira o acesso. O SDK aceita até 15 bytes por campo.".into());
+            }
+        }
         if self.dhcp {
             return None;
         }
@@ -380,7 +399,11 @@ impl App {
         if self.links.iter().any(|l| l.ip == ip && !ip.is_empty()) {
             return Some("Esse IP já pertence a uma interface local.".into());
         }
-        if let Some(d) = self.devices.iter().find(|d| d.ip == ip) {
+        if let Some(d) = self
+            .devices
+            .iter()
+            .find(|d| d.ip == ip && !Self::own_sdk_cache(port, d))
+        {
             let mismatch = matches!((favorites::normalized_mac(&port.mac),favorites::normalized_mac(&d.mac)),(Some(a),Some(b)) if a!=b);
             if port.address != ip || d.blocked() || mismatch {
                 let reason = if d.source == "Cache ARP" {
@@ -422,6 +445,8 @@ impl App {
         Some((d, old))
     }
     fn request(&mut self, op: &str) {
+        let sdk_ports = op == "sdk_ports";
+        let op = if sdk_ports { "ports" } else { op };
         if self.busy == "scan" || (op == "scan" && !self.busy.is_empty()) {
             return;
         }
@@ -613,6 +638,25 @@ impl App {
             req["user"] = json!(self.user);
             req["password"] = json!(self.password);
         }
+        if sdk_ports {
+            let Some(d) = self.chosen.and_then(|i| self.devices.get(i)) else {
+                return;
+            };
+            if !self.web
+                || d.blocked()
+                || d.web != self.url
+                || !batch::valid_url(d, &d.web)
+                || d.detail("serial").is_empty()
+                || favorites::normalized_mac(&d.mac).is_none()
+            {
+                return;
+            }
+            req["sdkNetwork"] = json!(true);
+            req["mac"] = json!(d.mac);
+            req["previous"] = json!(d.ip);
+            req["serial"] = json!(d.detail("serial"));
+            req["password"] = Value::Null;
+        }
         if op == "apply" && self.verification.is_some() {
             self.status = "Conclua ou descarte a verificação anterior.".into();
             self.error = true;
@@ -631,6 +675,7 @@ impl App {
                 .devices
                 .iter()
                 .chain(&self.activity.unconfirmed)
+                .filter(|d| !Self::own_sdk_cache(p, d))
                 .map(|d| &d.ip)
                 .collect::<Vec<_>>());
             let selected = self.chosen.and_then(|i| self.devices.get(i));
@@ -648,7 +693,17 @@ impl App {
             req["previous"] = json!(p.address);
             let gateway = self.gateway.trim();
             let change = !self.dhcp && gateway != p.gateway.as_deref().unwrap_or("");
-            if change {
+            if p.token.starts_with("sdk:") {
+                let Some(d) = device.filter(|d| !d.blocked() && d.web == self.url && self.web)
+                else {
+                    self.error = true;
+                    self.status = "Selecione novamente o equipamento da busca local.".into();
+                    return;
+                };
+                req["sdkNetwork"] = json!(true);
+                req["serial"] = json!(d.detail("serial"));
+            }
+            if change || p.token.starts_with("sdk:") {
                 req["gateway"] = json!(gateway);
             }
             self.review.network = None;
@@ -1824,7 +1879,9 @@ impl App {
                     form_step(ui, "1", "Acesso");
                     ui.colored_label(
                         DARK_GREEN,
-                        if self.web {
+                        if self.ports.iter().any(|p| p.token.starts_with("sdk:")) {
+                            "SDK Intelbras/Dahua"
+                        } else if self.web {
                             "Painel web (CGI)"
                         } else {
                             "ONVIF"
@@ -1887,6 +1944,43 @@ impl App {
             if changed {
                 self.clear_ports();
             }
+            if self.web
+                && self
+                    .chosen
+                    .and_then(|i| self.devices.get(i))
+                    .is_some_and(|d| d.outside && !d.blocked())
+            {
+                caption(ui,"Fora da sub-rede · use o SDK para trazer a câmera à rede desta placa. A leitura local não valida a senha.");
+                let valid = self
+                    .chosen
+                    .and_then(|i| self.devices.get(i))
+                    .is_some_and(|d| {
+                        d.detail("initialization") != "new"
+                            && !d.detail("serial").is_empty()
+                            && favorites::normalized_mac(&d.mac).is_some()
+                            && batch::valid_url(d, &d.web)
+                            && self.url == d.web
+                    });
+                if !valid {
+                    caption(
+                        ui,
+                        "Inicialize a câmera e atualize a busca local para conferir MAC e série.",
+                    );
+                }
+                if ui
+                    .add_enabled(
+                        valid
+                            && self.connection().usable()
+                            && self.busy.is_empty()
+                            && !self.user.trim().is_empty()
+                            && !self.password.is_empty(),
+                        egui::Button::new("Ler pelo SDK · IP fixo"),
+                    )
+                    .clicked()
+                {
+                    self.request("sdk_ports");
+                }
+            }
             ui.horizontal_wrapped(|ui| {
                 if primary(
                     ui,
@@ -1920,7 +2014,11 @@ impl App {
             });
         });
         form_card(ui, |ui| {
-            if short && self.port.is_some_and(|i| !self.ports[i].multiple) {
+            if short
+                && self.port.is_some_and(|i| {
+                    !self.ports[i].multiple && !self.ports[i].token.starts_with("sdk:")
+                })
+            {
                 ui.horizontal_wrapped(|ui| {
                     form_step(ui, "2", "Rede IPv4");
                     ui.checkbox(&mut self.dhcp, "Obter endereço por DHCP");
@@ -1959,7 +2057,9 @@ impl App {
                 ui.label("Esta interface possui vários IPv4 fixos. Edite pelo painel web.");
                 return;
             }
-            if !short {
+            if self.ports[i].token.starts_with("sdk:") {
+                caption(ui, "SDK · escolha um IP fixo livre na rede desta placa. Confirmação por MAC e releitura pelo painel web.");
+            } else if !short {
                 ui.checkbox(&mut self.dhcp, "Obter endereço por DHCP");
             }
             if self.dhcp {
@@ -2545,6 +2645,7 @@ impl eframe::App for App {
                     ui.label(format!("Interface: {}", self.ports[i].label));
                 }
                 if let Some(p)=self.port.and_then(|i|self.ports.get(i)){
+                    if p.token.starts_with("sdk:"){ui.colored_label(NEW_DEVICE,"SDK · a câmera poderá ficar temporariamente inacessível.");}
                     if !p.mac.is_empty(){ui.label(format!("MAC da interface · {}",p.mac));}
                     let plan=json!({"previous":p.address,"oldGateway":p.gateway,"oldPrefix":p.prefix,"oldDhcp":p.dhcp,"gateway":if self.gateway.trim().is_empty()&&p.gateway.is_none(){None}else{Some(self.gateway.trim())},"prefix":mask_prefix(&self.mask),"address":self.address.trim(),"dhcp":self.dhcp});
                     review::network_ui(ui,&plan,None);

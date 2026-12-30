@@ -95,7 +95,9 @@ internal static partial class WebCamera {
         string info=Request(local,endpoint,login,"action=getSystemInfo","magicBox",()=>auth=true);
         if(!auth||!String.Equals(Field(info,"serialNumber"),r.serial.Trim(),StringComparison.OrdinalIgnoreCase))
             throw new Exception("Acesso ou série não confirmados.");
-        string caps=Request(local,endpoint,login,"action=getConfigCaps&channel=1","encode");
+        string caps;
+        try{caps=Request(local,endpoint,login,"action=getConfigCaps&channel=1","encode");}
+        catch(InvalidCgiParameter){caps=Request(local,endpoint,login,"action=getConfigCaps","encode");}
         Func<EncoderProfile> read=()=>EncoderProfile.Read(Request(local,endpoint,login,"action=getConfig&name=Encode"),caps,r.stream);
         var profile=read();
         if(r.op=="encoder_review")return new {ip=r.previous,serial=r.serial,stream=r.stream,profile};

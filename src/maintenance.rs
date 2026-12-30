@@ -750,7 +750,13 @@ impl App {
             {
                 self.health = Some(health::Check::events(d.clone()));
             }
-            if ui.add_enabled(self.busy.is_empty(), egui::Button::new("Configurar vídeo · Resolução, FPS, bitrate e codec")).clicked() {
+            if ui
+                .add_enabled(
+                    self.busy.is_empty(),
+                    egui::Button::new("Configurar vídeo · Resolução, FPS, bitrate e codec"),
+                )
+                .clicked()
+            {
                 self.encoder = Some(encoder::Editor::new(vec![d.clone()]));
             }
             if let Some(action) = operation_menu(ui, init) {
@@ -876,7 +882,11 @@ impl App {
             ui.separator();
             if action == 5 {
                 ui.strong(format!("NTP · {} · Painel web", d.ip));
-                ui.label(&self.maintenance.identity);
+                if self.maintenance.identity.contains("Atenção · relógio") {
+                    ui.colored_label(NEW_DEVICE, &self.maintenance.identity);
+                } else {
+                    ui.label(&self.maintenance.identity);
+                }
                 if self.maintenance.editor(ui) {
                     self.request("ntp_apply");
                     self.maintenance = Form {
@@ -897,7 +907,11 @@ impl App {
                 d.ip
             ));
             if action > 0 {
-                ui.label(&self.maintenance.identity);
+                if self.maintenance.identity.contains("Atenção · relógio") {
+                    ui.colored_label(NEW_DEVICE, &self.maintenance.identity);
+                } else {
+                    ui.label(&self.maintenance.identity);
+                }
                 if matches!(action, 1 | 2) {
                     ui.monospace(&self.maintenance.file);
                     let artifact = &self.maintenance.reviewed["artifact"];
@@ -1097,7 +1111,12 @@ impl App {
                 form.email.clear();
                 caption(ui, "Este equipamento não anunciou recuperação por e-mail.");
             } else {
-                form_field(ui, "E-mail de recuperação (quando exigido pelo modelo)", &mut form.email, false);
+                form_field(
+                    ui,
+                    "E-mail de recuperação (quando exigido pelo modelo)",
+                    &mut form.email,
+                    false,
+                );
             }
             if d.mac.is_empty() {
                 ui.label("Inicialização indisponível até que a descoberta identifique o MAC.");

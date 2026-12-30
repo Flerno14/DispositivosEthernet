@@ -15,6 +15,7 @@ internal static partial class WebCamera {
             return credential;
         }
     }
+    private sealed class InvalidCgiParameter:Exception{internal InvalidCgiParameter():base("O serviço CGI respondeu HTTP 400. Confira o suporte do modelo."){} }
     private static string Request(IPAddress local, Uri device, NetworkCredential account, string query, string service="configManager", Action authenticated=null) {
         var endpoint = new Uri(device, "/cgi-bin/"+service+".cgi?" + query);
         var request = (HttpWebRequest)WebRequest.Create(endpoint);
@@ -38,6 +39,7 @@ internal static partial class WebCamera {
                 throw new UnauthorizedAccessException("Acesso web recusado. Confira a conta do painel e o método de autenticação CGI.");
             if (response.StatusCode == HttpStatusCode.Forbidden)
                 throw new Exception("A conta web não tem permissão para esta operação.");
+            if (response.StatusCode == HttpStatusCode.BadRequest)throw new InvalidCgiParameter();
             if (response.StatusCode != HttpStatusCode.OK)
                 throw new Exception("O serviço CGI respondeu HTTP " + (int)response.StatusCode + ". Confira a porta e se o modelo oferece acesso CGI.");
             if(credentials.Used && authenticated!=null)authenticated();

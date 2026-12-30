@@ -32,6 +32,9 @@ impl Timeline {
         });
     }
     pub fn load(&mut self, data: &Value, rows: &mut Vec<(&'static str, String)>) -> bool {
+        if let Some(warning) = data["clockWarning"].as_str().filter(|s| !s.is_empty()) {
+            rows.push(("Relógio", warning.into()));
+        }
         let agenda = data["schedule"].as_str().unwrap_or("Indisponível");
         rows.push(("Reinício automático", agenda.into()));
         if let (Some(cam), Some(pc)) = (data["clock"].as_str(), data["pc"].as_str()) {

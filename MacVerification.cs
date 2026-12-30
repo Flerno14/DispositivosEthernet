@@ -82,7 +82,11 @@ internal static class MacVerification {
             throw new Exception("Informe o acesso para reler a configuração.");
         Port p;
         if(r.mode=="web"){
-            p=WebCamera.ReadPorts(local,service,new NetworkCredential(r.user,r.password)).SingleOrDefault(x=>x.Token==r.token);
+            var ports=WebCamera.ReadPorts(local,service,new NetworkCredential(r.user,r.password));
+            if((r.token??"").StartsWith("sdk:",StringComparison.Ordinal)){
+                p=ports.SingleOrDefault(x=>Normalize(x.Mac)==Normalize(r.mac)&&x.CurrentIP==ip);
+                if(p!=null)p.Token=r.token;
+            }else p=ports.SingleOrDefault(x=>x.Token==r.token);
         }else{
             var xml=Net.Call(local,service,r.user,r.password,new System.Xml.Linq.XElement(Net.D+"GetNetworkInterfaces"));
             p=xml.Elements(Net.D+"NetworkInterfaces").Where(x=>(string)x.Attribute("token")==r.token)

@@ -24,6 +24,11 @@ internal sealed class Request {
     public bool sdkRestart, checkIdentity;
     public string[] conflicts, occupied;
     public string backupTransport, fileHash, reviewedModel, reviewedHardware, reviewedFirmware;
+    internal static string ClockNotice(double? delta){
+        if(!delta.HasValue || Math.Abs(delta.Value)<60)return "";
+        var span=TimeSpan.FromMinutes(Math.Round(Math.Abs(delta.Value)/60));
+        return "Atenção · relógio "+(delta>0?"adiantado":"atrasado")+" em "+(int)span.TotalHours+" h "+span.Minutes+" min em relação ao PC. Confira o fuso e o NTP antes de ajustar. ";
+    }
     internal void CheckDestination(){
         if(dhcp)return;
         CheckTarget(address);
@@ -37,6 +42,7 @@ internal sealed class Request {
     public int prefix;
     public int channel, stream, eventHours;
     public EncoderValues encoderBefore, encoderNext;
+    public bool sdkNetwork;
     public bool allEvents, includeLocal;
     public string[] ranges;
     public bool dhcp, report;
@@ -128,6 +134,7 @@ public static class Engine {
             if(string.IsNullOrWhiteSpace(model))throw new Exception("O equipamento não informou o modelo neste protocolo.");
             return new {ip=endpoint.Host,model=new string(model.Where(c=>!Char.IsControl(c)).Take(120).ToArray()).Trim()};
         }
+        if(r.sdkNetwork && r.op=="ports")return CameraInit.NetworkByMac(r,link,endpoint);
         if (r.op=="ports") {
             IEnumerable<Port> ports;
             if (r.mode=="web") ports=WebCamera.ReadPorts(link.IP,endpoint,account);
@@ -146,6 +153,7 @@ public static class Engine {
             if(links.Any(c=>destination.Equals(c.IP))) throw new Exception("Esse IP já pertence a uma interface local.");
         }
         if(!r.dhcp && r.gateway!=null)Gateway.Validate(r.address,r.prefix,r.gateway);
+        if(r.sdkNetwork)return CameraInit.NetworkByMac(r,link,endpoint);
         string mac=MacVerification.Normalize(r.mac);
         if(mac=="" && r.previous==endpoint.Host)mac=MacVerification.Resolve(link,endpoint.Host);
         if(!r.dhcp && r.mode!="web" && r.gateway!=null && mac=="")throw new Exception("A interface deve informar o MAC para gravar o gateway ONVIF após a troca de IP.");

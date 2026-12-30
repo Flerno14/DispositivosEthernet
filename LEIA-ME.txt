@@ -1,6 +1,13 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.15.1 • Windows
+Versão 6.15.2 • Windows
+
+Compatibilidade e diagnóstico • 6.15.2
+• Em Descoberta, use Busca local. Selecione uma câmera fora da sub-rede com MAC e série conhecidos. Em Configuração, mantenha Painel web, preencha a conta e clique em Ler pelo SDK · IP fixo. O SDK consulta a rede por anúncio local. A conta é usada no envio e na conferência, com limite de 15 bytes por campo.
+• Informe um endereço fixo livre na rede da placa, máscara e gateway. Revise o MAC. A identidade e a configuração anterior são conferidas novamente antes da alteração. O app compara anúncios locais, inventário e ARP. Um dispositivo desligado ou uma reserva DHCP podem não aparecer. Após o envio, confirme o resultado por MAC e releitura HTTP. Em caso de dúvida, atualize a busca antes de repetir.
+• Em firmwares que recusam o parâmetro de canal com HTTP 400, a consulta CGI de capacidades usa a alternativa sem canal e mantém a seleção do canal 1. O backup CGI reconhece também application/binarytet-stream, mantendo as verificações de conteúdo e integridade.
+• Em Verificar vídeo e cartão, quando a consulta de armazenamento pelo painel não é suportada, o SDK tenta identificar cartão e discos. Detecção não comprova gravação. Zero discos não comprova ausência física do cartão.
+• Diferenças de pelo menos 60 segundos em relação ao PC geram aviso nas consultas de relógio, NTP e eventos. Confira o fuso antes de sincronizar. O aviso não altera a hora.
 
 Inicialização após restauração de fábrica • 6.15.1
 • Selecione a placa conectada à câmera e use Busca local. O SDK também recebe anúncios IPv4 de equipamentos com endereço de fábrica fora da sub-rede. A busca por faixa isolada continua restrita aos IPs selecionados.

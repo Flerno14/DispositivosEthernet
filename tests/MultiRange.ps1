@@ -35,3 +35,20 @@ foreach($conflict in @($false,$true)){
     }elseif($result.Devices.Count -ne 1 -or $result.Devices[0].Info['origins'] -notmatch 'DHDiscover'){throw 'Fusão'}
 }
 'Faixas, limite, sobreposição, duplicatas e conflito OK'
+foreach($stale in @($true,$false)){
+ $result=[Activator]::CreateInstance($resultType)
+ $list=[Array]::CreateInstance($device,2)
+ for($i=0;$i -lt 2;$i++){
+    $d=[Activator]::CreateInstance($device)
+    $d.IP="192.0.2.$($i+1)"
+    $d.MAC="02-00-00-00-00-01"
+    $d.Source=if(!$i){"SDK Intelbras/Dahua"}elseif($stale){"Cache ARP"}else{"DHDiscover"}
+    if(!$i){$d.Info["serial"]="SIM01"}
+    $list[$i]=$d
+ }
+ $arg=[object[]]::new(1)
+ $arg[0]=$list
+ $merge.Invoke($result,$arg)
+ if($result.Devices.Count -ne (2-[int]$stale)){throw "Tratamento de cache indevido"}
+}
+'OK - cache sem resposta e MAC duplicado ativo'
