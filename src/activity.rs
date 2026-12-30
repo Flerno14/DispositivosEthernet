@@ -572,6 +572,7 @@ impl App {
     }
 
     pub(super) fn receive(&mut self, reply: Reply) -> Result<(), String> {
+        if self.plan.as_ref().is_some_and(|p|p.running()) && matches!(reply.op.as_str(),"ports"|"apply"|"verify_mac"){self.plan_reply(reply);return Ok(())}
         if matches!(reply.op.as_str(), "encoder_review" | "encoder_apply") {
             self.encoder_reply(reply);
             return Ok(());

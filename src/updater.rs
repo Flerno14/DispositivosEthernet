@@ -325,7 +325,7 @@ impl Updates {
 }
 impl App {
     pub(super) fn update_dialog(&mut self, ctx: &egui::Context) {
-        let idle = self.page == Page::Discovery
+        let idle = self.plan.is_none() && self.page == Page::Discovery
             && self.busy.is_empty()
             && !self.polling
             && !self.batch.locked()

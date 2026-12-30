@@ -18,6 +18,7 @@ mod health;
 mod maintenance;
 mod navigation;
 mod profiles;
+mod plan;
 mod range_plan;
 mod reports;
 mod restart;
@@ -166,6 +167,7 @@ enum Page {
 }
 
 struct App {
+    plan: Option<plan::Plan>,
     updates: updater::Updates,
     picker: ip_picker::Picker,
     display: display::Scale,
@@ -249,6 +251,7 @@ impl App {
     }
     fn with_bridge(bridge: Bridge) -> Self {
         Self {
+            plan: None,
             picker: Default::default(),
             display: Default::default(),
             updates: Default::default(),
@@ -2537,6 +2540,7 @@ impl eframe::App for App {
             && self.mosaic.is_none()
             && !self.batch.locked()
             && !self.picker.open
+            && self.plan.is_none()
             && !self.updates.open
             && self.last_poll.elapsed() > Duration::from_secs(3)
         {
@@ -2713,6 +2717,7 @@ impl eframe::App for App {
                 });
             });
         }
+        self.plan_dialog(ctx,frame);
         self.update_dialog(ctx);
     }
 }

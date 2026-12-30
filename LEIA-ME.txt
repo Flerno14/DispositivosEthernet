@@ -1,6 +1,12 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.17.0 • Windows
+Versão 6.18.0 • Windows
+
+Central > Rede por planilha
+Faça uma busca local e baixe o modelo CSV na Central. O modelo contém até 256 equipamentos identificados. Mantenha apenas as linhas desejadas. Informe MAC, Novo IP, Máscara e Gateway. Apelido e Série são opcionais. Use CSV UTF-8 separado por ponto e vírgula ou vírgula, ou XLSX simples de uma aba, com dados em texto. Até 4 MB e 256 equipamentos por arquivo. Não inclua fórmulas ou credenciais.
+A importação lê as interfaces sem alterar a rede. O SDK Intelbras/Dahua exige equipamento inicializado, MAC e série disponíveis na busca, um IP novo na rede da placa local e gateway válido. IPs duplicados, ocupados ou reservados são bloqueados. Uma checagem sem resposta não garante que o endereço esteja livre.
+Aprove individualmente os equipamentos com o mesmo acesso. Informe usuário e senha de até 15 bytes por campo e revise a lista final antes de confirmar. A alteração pode interromper o vídeo. A execução é sequencial. Parar aguarda o equipamento atual. A confirmação exige MAC, IP, máscara, gateway e DHCP desligado. O apelido é local e só muda após a confirmação. Campo vazio preserva o apelido anterior.
+Exporte o relatório antes de fechar. Revalidar falhas repete somente leituras e exige nova aprovação. Em caso de resultado incerto, confira a câmera em uma nova busca antes de prosseguir. Os equipamentos já confirmados mantêm as alterações.
 
 Atualizações pelo GitHub
 Instale a 6.17.0 manualmente uma vez. Clique na versão no topo para verificar atualizações, ler as notas ou configurar a instalação automática. A consulta de versões estáveis usa a internet ao abrir e a cada 24 horas. Você pode desativá-la ou adiar uma oferta por um dia. A instalação automática vem desligada. Salve as edições e volte à Descoberta sem vídeos ou tarefas abertas. O botão Atualizar agora inicia o download e o reinício do aplicativo após uma contagem de dez segundos.

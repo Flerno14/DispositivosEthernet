@@ -155,6 +155,11 @@ fn counts(devices: &[Device]) -> BTreeMap<String, usize> {
     map
 }
 impl Inventory {
+    pub(super) fn plan_alias(&mut self,key:&str,alias:&str,devices:&mut [Device])->bool {
+        let Some(row)=self.records.get_mut(key) else{return false};
+        if different_serial(&row.serial,devices.iter().find(|d|favorites::normalized_mac(&d.mac).as_deref()==Some(key)).map_or("",|d|d.detail("serial"))){return false}
+        row.labels.alias=alias.into(); self.annotate(devices); self.save(); self.warning.is_empty()
+    }
     pub(super) fn saved_ips(&self) -> impl Iterator<Item = &str> {
         self.records.values().map(|row| row.ip.as_str())
     }

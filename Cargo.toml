@@ -1,9 +1,12 @@
 [package]
 name = "ethernet"
-version = "6.17.0"
+version = "6.18.0"
 edition = "2021"
 
 [dependencies]
+csv = "1.4"
+zip = { version="4", default-features=false, features=["deflate"] }
+roxmltree = "0.21"
 wgpu = { version = "=24.0.5", default-features = false, features = ["dx12", "wgsl"] }
 raw-window-handle = "=0.6.2"
 flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }

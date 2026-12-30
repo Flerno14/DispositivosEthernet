@@ -34,6 +34,8 @@ internal static partial class CameraInit {
     }
     internal static object NetworkByMac(Request r,Cable link,Uri endpoint){
         bool write=r.op=="apply";
+        bool plan=!write && !String.IsNullOrEmpty(r.address);
+        if(plan){r.CheckDestination();Net.StaticAddress(r.address,r.prefix);Gateway.Validate(r.address,r.prefix,r.gateway);if(link.OutsideSubnet(r.address)||r.address==r.previous)throw new Exception("Destino incompatível com a rede local.");}
         if((!write&&r.op!="ports")||r.mode!="web"||r.previous!=endpoint.Host||
             MacVerification.Normalize(r.mac)==""||String.IsNullOrWhiteSpace(r.serial))
             throw new Exception("Confira endereço, MAC e série na busca local.");
@@ -51,7 +53,7 @@ internal static partial class CameraInit {
                 if(!ValidAddress(ip))return;
                 string id=MacVerification.Normalize(ReadText(p,macOffset,40));
                 lock(observations){
-                    if(write && ip==r.address)taken=true;
+                    if((write||plan) && ip==r.address)taken=true;
                     if(id!=mac && ip!=r.previous)return;
                     observations.Add(new Evidence{ip=ip,mac=id,serial=ReadText(p,SerialOffset,48),state=Marshal.ReadByte(p,initOffset)&3});
                     if(id==mac && ip==r.previous)Marshal.Copy(p,buf,4,InfoBytes);
@@ -70,6 +72,7 @@ internal static partial class CameraInit {
                 token="sdk:"+BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(
                     String.Join("|",link.Id,r.local,r.previous,mac,r.serial,mask,gateway,automatic.ToString()))));
             }
+            if(plan && MacVerification.Resolve(link,r.address)!="")throw new Exception("O IP de destino respondeu ao ARP.");
             if(!write)return new[]{new {token,mac,label="SDK · "+r.previous+" · "+mac,address=r.previous,
                 prefix=Port.ParseMask(mask),gateway,dhcp=automatic,multiple=false}};
             if(r.token!=token)throw new Exception("Rede ou identidade mudou. Leia novamente pelo SDK.");
