@@ -421,6 +421,7 @@ fn channel_visibility() {
     assert!(!d.has_video());
 }
 
+pub(super) const PLAY_WIDTH: f32 = 34.;
 pub(super) fn play_button(ui: &mut egui::Ui, d: &Device) -> bool {
     if !d.has_video() {
         return false;
@@ -428,7 +429,7 @@ pub(super) fn play_button(ui: &mut egui::Ui, d: &Device) -> bool {
     let enabled = !d.blocked() && d.detail("initialization") != "new" && !d.web.is_empty();
     let resp = ui.add_enabled(
         enabled,
-        egui::Button::new("").min_size(egui::vec2(34., 30.)),
+        egui::Button::new("").min_size(egui::vec2(PLAY_WIDTH, 30.)),
     );
     let c = resp.rect.center();
     let color = if enabled { DARK_GREEN } else { SLATE };

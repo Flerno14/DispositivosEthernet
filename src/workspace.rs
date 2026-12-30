@@ -344,6 +344,7 @@ impl App {
             let mut choose = false;
             let mut info = false;
             let mut play = false;
+            let mut actions_left = 0.;
             egui::Frame::new()
                 .fill(if selected { SELECT } else { Color32::WHITE })
                 .stroke((1., if selected { GREEN } else { BORDER }))
@@ -352,7 +353,16 @@ impl App {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         self.list.favorites.button(ui, d);
-                        let w = (ui.available_width() - 90.).max(78.);
+                        let gap = ui.spacing().item_spacing.x;
+                        let actions = EYE_WIDTH
+                            + gap
+                            + if d.has_video() {
+                                video::PLAY_WIDTH + gap
+                            } else {
+                                0.
+                            };
+                        let w = (ui.available_width() - actions).max(78.);
+
                         ui.allocate_ui_with_layout(
                             egui::vec2(w, 38.),
                             egui::Layout::top_down(egui::Align::Min),
@@ -455,13 +465,14 @@ impl App {
                                 }
                             },
                         );
+                        actions_left = ui.cursor().left();
                         play = video::play_button(ui, d);
                         info = eye_button(ui, d);
                     });
                     let area = ui.min_rect();
                     let area = egui::Rect::from_min_max(
                         area.min + egui::vec2(38., 0.),
-                        area.max - egui::vec2(if d.has_video() { 92. } else { 50. }, 0.),
+                        egui::pos2(actions_left, area.bottom()),
                     );
                     choose = ui
                         .interact(area, ui.id().with(("row", i)), egui::Sense::click())
@@ -1182,6 +1193,66 @@ mod tests {
                 );
                 assert!(!result.shapes.is_empty());
             }
+        }
+    }
+}
+
+#[test]
+fn aligned_device_actions() {
+    let mut a = App::with_bridge(Bridge {
+        tx: std::sync::mpsc::channel().0,
+        rx: std::sync::mpsc::channel().1,
+    });
+    for kind in ["IPC", "TS"] {
+        a.devices.push(Device {
+            ip: "192.0.2.1".into(),
+            model: kind.into(),
+            mac: String::new(),
+            web: "http://192.0.2.1/".into(),
+            onvif: String::new(),
+            source: "SDK".into(),
+            info: [
+                ("kind".into(), kind.into()),
+                ("videoInputs".into(), "1".into()),
+            ]
+            .into(),
+            outside: false,
+        });
+    }
+    for (width, gap) in [(360., 8.), (720., 10.), (1440., 8.)] {
+        for dense in [true, false] {
+            a.dense_list = dense;
+            let ctx = egui::Context::default();
+            let out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 700.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        a.rows_ui(ui, &[0, 1]);
+                    });
+                },
+            );
+            let eyes = out
+                .shapes
+                .into_iter()
+                .filter_map(|s| match s.shape {
+                    egui::Shape::Circle(c) if c.radius == 2.4 && c.fill == DARK_GREEN => {
+                        Some(c.center.x)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(eyes.len(), 2);
+            assert!(
+                (eyes[0] - eyes[1]).abs() < 1. && eyes[0] + 19. <= width,
+                "{eyes:?}"
+            );
         }
     }
 }

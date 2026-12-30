@@ -4,7 +4,7 @@ use super::*;
 pub(crate) struct Mosaic {
     pub(super) tiles: [Option<Preview>; 4],
     pub(super) editing: Option<usize>,
-    search: String,
+    search: [String; 4],
     library: layouts::Library,
     diagnostic: Option<usize>,
 }
@@ -275,16 +275,21 @@ impl App {
                                     }
                                 });
                             } else {
-                                egui::ComboBox::from_id_salt("choose")
+                                let picker = egui::ComboBox::from_id_salt("choose")
+                                    .close_behavior(
+                                        egui::popup::PopupCloseBehavior::CloseOnClickOutside,
+                                    )
                                     .width(w)
                                     .truncate()
                                     .selected_text("Selecionar câmera")
                                     .show_ui(ui, |ui| {
                                         ui.add(
-                                            egui::TextEdit::singleline(&mut m.search)
+                                            egui::TextEdit::singleline(&mut m.search[i])
+                                                .desired_width(f32::INFINITY)
                                                 .hint_text("IP, MAC, modelo ou apelido"),
                                         );
-                                        let q = m.search.trim().to_lowercase();
+                                        let q = m.search[i].trim().to_lowercase();
+                                        let mut matched = false;
                                         for &idx in &available {
                                             let d = &self.devices[idx];
                                             let label = format!(
@@ -294,11 +299,14 @@ impl App {
                                                 d.model,
                                                 d.mac
                                             );
-                                            if label.to_lowercase().contains(&q)
-                                                && ui.selectable_label(false, label).clicked()
-                                            {
+                                            if !q.is_empty() && !label.to_lowercase().contains(&q) {
+                                                continue;
+                                            }
+                                            matched = true;
+                                            if ui.selectable_label(false, label).clicked() {
                                                 add = Some((i, idx));
-                                                m.search.clear();
+                                                m.search[i].clear();
+                                                ui.memory_mut(|mem| mem.close_popup());
                                             }
                                         }
                                         if available.is_empty() {
@@ -306,8 +314,16 @@ impl App {
                                                 ui,
                                                 "Nenhuma câmera disponível no filtro atual.",
                                             );
+                                        } else if !matched {
+                                            caption(
+                                                ui,
+                                                "Nenhum dispositivo corresponde à pesquisa.",
+                                            );
                                         }
                                     });
+                                if picker.inner.is_none() {
+                                    m.search[i].clear();
+                                }
                             }
                         });
                     }
@@ -412,4 +428,101 @@ fn layouts_and_identity() {
     }
     a.clear_link();
     assert!(a.mosaic.is_none());
+}
+
+#[test]
+fn picker_click_filter_and_select() {
+    use egui::{Event, Pos2};
+    let mut a = App::with_bridge(Bridge {
+        tx: std::sync::mpsc::channel().0,
+        rx: std::sync::mpsc::channel().1,
+    });
+    for n in 1..=2 {
+        a.devices.push(Device {
+            ip: format!("192.0.2.{n}"),
+            model: format!("TEST-{n}"),
+            mac: format!("02-00-00-00-00-0{n}"),
+            web: format!("http://192.0.2.{n}/"),
+            onvif: String::new(),
+            source: "SDK".into(),
+            info: [("videoInputs".into(), "1".into())].into(),
+            outside: false,
+        });
+    }
+    let ctx = egui::Context::default();
+    ctx.style_mut(|s| s.animation_time = 0.);
+    for tile in 0..4 {
+        a.open_mosaic();
+        let mut frame = |events| {
+            let out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        Pos2::ZERO,
+                        egui::vec2(1280., 780.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.mosaic_ui(ctx),
+            );
+            out.shapes
+                .into_iter()
+                .filter_map(|s| match s.shape {
+                    egui::Shape::Text(t) => {
+                        Some((t.galley.text().to_owned(), t.pos + egui::vec2(4., 6.)))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let click = |pos| {
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                },
+            ]
+        };
+        for _ in 0..4 {
+            frame(vec![]);
+        }
+        let button = frame(vec![])
+            .into_iter()
+            .filter(|(t, _)| t == "Selecionar câmera")
+            .nth(tile)
+            .unwrap()
+            .1;
+        frame(click(button));
+        frame(vec![]);
+        let field = frame(vec![])
+            .into_iter()
+            .find(|(t, _)| t.contains("IP, MAC"))
+            .unwrap()
+            .1;
+        frame(click(field));
+        frame(vec![Event::Text("test-2".into())]);
+        let filtered = frame(vec![]);
+        assert!(ctx.memory(|m| m.any_popup_open()));
+        assert!(!filtered.iter().any(|(t, _)| t.contains("192.0.2.1")));
+        let result = filtered
+            .into_iter()
+            .find(|(t, _)| t.contains("192.0.2.2"))
+            .unwrap()
+            .1;
+        frame(click(result));
+        assert!(!ctx.memory(|m| m.any_popup_open()));
+        assert_eq!(a.preview.as_ref().unwrap().device.ip, "192.0.2.2");
+        assert_eq!(a.mosaic.as_ref().unwrap().editing, Some(tile));
+        a.preview = None;
+        a.mosaic = None;
+    }
 }

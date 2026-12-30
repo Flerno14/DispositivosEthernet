@@ -1,6 +1,8 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.16.3 • Windows
+Versão 6.16.4 • Windows
+
+A pesquisa de cada quadro do mosaico permanece aberta durante a digitação. Selecione um resultado, pressione Esc ou clique fora para fechar a lista. Os ícones de ficha ficam alinhados à direita, inclusive nos equipamentos sem vídeo.
 
 O botão de vídeo e o mosaico usam os canais locais e remotos informados na descoberta. Sem contagem, o aplicativo aceita uma indicação explícita de transmissão ONVIF. Switches Smart e registros apenas de cache ficam fora do vídeo.
 

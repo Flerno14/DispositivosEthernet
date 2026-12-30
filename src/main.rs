@@ -2392,6 +2392,7 @@ fn detail_row(ui: &mut egui::Ui, label: &str, value: &str) {
         });
     }
 }
+const EYE_WIDTH: f32 = 38.;
 fn eye_button(ui: &mut egui::Ui, d: &Device) -> bool {
     let ip = &d.ip;
     if d.blocked() {
@@ -2399,7 +2400,7 @@ fn eye_button(ui: &mut egui::Ui, d: &Device) -> bool {
         let button = ui
             .add(
                 egui::Button::new(RichText::new("!").strong().color(Color32::DARK_RED))
-                    .min_size(egui::vec2(38., 30.)),
+                    .min_size(egui::vec2(EYE_WIDTH, 30.)),
             )
             .on_hover_text(&label);
         button.widget_info(|| {
@@ -2408,7 +2409,7 @@ fn eye_button(ui: &mut egui::Ui, d: &Device) -> bool {
         return button.clicked();
     }
     let response = ui
-        .add(egui::Button::new("").min_size(egui::vec2(38., 30.)))
+        .add(egui::Button::new("").min_size(egui::vec2(EYE_WIDTH, 30.)))
         .on_hover_text(format!("Ver informações de {ip}"));
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
