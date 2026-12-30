@@ -143,6 +143,9 @@ fn blocked(d: &Device) -> Option<&'static str> {
     }
 }
 impl Batch {
+    pub(super) fn review_position(&self) -> (u8, usize) {
+        (self.stage as u8, self.cursor)
+    }
     pub(super) fn locked(&self) -> bool {
         matches!(
             self.stage,
@@ -689,8 +692,83 @@ impl App {
         }
     }
 
+    pub(super) fn batch_footer(&mut self, ctx: &egui::Context) {
+        if self.page != Page::Batch || self.batch.stage != Stage::Select || self.devices.is_empty()
+        {
+            return;
+        }
+        let rows = self.list.rows(&self.devices);
+        let count = self.batch.marked.len();
+        let hidden = count.saturating_sub(
+            rows.iter()
+                .filter(|i| self.batch.marked.contains(i))
+                .count(),
+        );
+        let mut review = false;
+        egui::TopBottomPanel::bottom("batch-tools")
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::WHITE)
+                    .inner_margin(egui::Margin::symmetric(12, 7)),
+            )
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = 3.;
+                ui.add_enabled_ui(self.busy.is_empty() && !self.confirm, |ui| {
+                    let narrow = ui.available_width() < 690.;
+                    let counter = |ui: &mut egui::Ui| {
+                        ui.label(
+                            RichText::new(format!("{count} marcados"))
+                                .strong()
+                                .color(DARK_GREEN),
+                        );
+                        if hidden > 0 {
+                            ui.colored_label(Color32::DARK_RED, format!("{hidden} fora do filtro"));
+                        }
+                    };
+                    if narrow {
+                        ui.horizontal(counter);
+                    }
+                    ui.horizontal(|ui| {
+                        if !narrow {
+                            counter(ui);
+                            ui.separator();
+                        }
+                        for op in [Operation::Clock, Operation::Reboot] {
+                            ui.selectable_value(&mut self.batch.operation, op, op.label());
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            review = primary(
+                                ui,
+                                "Revisar lote",
+                                count > 0
+                                    && self.connection().usable()
+                                    && self.verification.is_none(),
+                            );
+                        });
+                    });
+                    if self.verification.is_some() {
+                        ui.colored_label(
+                            NEW_DEVICE,
+                            "Conclua ou descarte a confirmação por MAC antes de preparar um lote.",
+                        );
+                    } else if !self.connection().usable() {
+                        caption(ui, "Reconecte a interface de rede para revisar o lote.");
+                    } else if count > 0 {
+                        caption(ui, self.batch.operation.warning());
+                    }
+                });
+            });
+        if review {
+            self.prepare_batch();
+        }
+    }
     pub(super) fn batch_ui(&mut self, ui: &mut egui::Ui) {
-        heading(ui, "Central de equipamentos");
+        if ui.ctx().screen_rect().height() < 550. {
+            ui.spacing_mut().item_spacing.y = 4.;
+        }
+        if self.batch.stage != Stage::Select || self.devices.is_empty() {
+            ui.heading("Central de equipamentos");
+        }
         if self.devices.is_empty() {
             caption(ui, "Faça uma busca para montar o inventário da rede.");
             if primary(ui, "Ir para descoberta", true) {
@@ -707,24 +785,15 @@ impl App {
                 .filter(|d| d.detail("initialization") == "new")
                 .count();
             ui.horizontal_wrapped(|ui| {
-                for (label, value, color) in [
-                    ("Encontrados", self.devices.len(), INK),
-                    ("Elegíveis", eligible, DARK_GREEN),
-                    ("A inicializar", new, NEW_DEVICE),
-                    ("Em conflito", conflicts, Color32::DARK_RED),
-                ] {
-                    egui::Frame::new()
-                        .fill(Color32::WHITE)
-                        .stroke((1., BORDER))
-                        .inner_margin(10)
-                        .corner_radius(6)
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new(format!("{value}  {label}"))
-                                    .strong()
-                                    .color(color),
-                            );
-                        });
+                ui.heading("Central");
+                ui.separator();
+                caption(ui, &format!("{} encontrados", self.devices.len()));
+                ui.colored_label(DARK_GREEN, format!("{eligible} elegíveis"));
+                if new > 0 {
+                    ui.colored_label(NEW_DEVICE, format!("{new} a inicializar"));
+                }
+                if conflicts > 0 {
+                    ui.colored_label(Color32::DARK_RED, format!("{conflicts} em conflito"));
                 }
             });
             self.search_ui(ui);
@@ -757,47 +826,31 @@ impl App {
                     self.export_rows(&selected);
                 }
             });
-            let hidden = self.batch.marked.len()
-                - rows
-                    .iter()
-                    .filter(|i| self.batch.marked.contains(i))
-                    .count();
-            ui.strong(format!(
-                "{} marcados · {} fora do filtro",
-                self.batch.marked.len(),
-                hidden
-            ));
-            card(ui, |ui| {
-                caption(
-                    ui,
-                    "Escolha o protocolo por câmera na revisão. O painel web é o padrão.",
+            let available = ui.available_width() - 16.;
+            if available >= 760. {
+                let title_w = ((available - 264.) * 0.38).min(350.);
+                let (r, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 26.),
+                    egui::Sense::hover(),
                 );
-                ui.horizontal_wrapped(|ui| {
-                    for op in [Operation::Clock, Operation::Reboot] {
-                        ui.selectable_value(&mut self.batch.operation, op, op.label());
-                    }
-                    if primary(
-                        ui,
-                        "Revisar lote",
-                        !self.batch.marked.is_empty()
-                            && self.connection().usable()
-                            && self.verification.is_none(),
-                    ) {
-                        self.prepare_batch();
-                    }
-                });
-                if self.verification.is_some() {
-                    caption(
-                        ui,
-                        "Conclua ou descarte a confirmação por MAC antes de preparar um lote.",
+                ui.painter()
+                    .rect_filled(r, 3, Color32::from_rgb(229, 235, 233));
+                for (offset, label) in [
+                    (8., "Selecionar · IP"),
+                    (196., "Equipamento"),
+                    (202. + title_w, "MAC"),
+                    (357. + title_w, "Origem / situação"),
+                ] {
+                    ui.painter().text(
+                        r.left_center() + egui::vec2(offset, 0.),
+                        egui::Align2::LEFT_CENTER,
+                        label,
+                        egui::FontId::proportional(13.),
+                        INK,
                     );
-                } else {
-                    caption(ui, self.batch.operation.warning());
                 }
-            });
-            if self.batch.stage != Stage::Select {
-                return;
             }
+            ui.spacing_mut().item_spacing.y = 3.;
             if rows.is_empty() {
                 caption(ui, "Nenhum equipamento corresponde ao filtro.");
             }
@@ -806,33 +859,124 @@ impl App {
                 let reason = blocked(d);
                 let mut checked = self.batch.marked.contains(&i);
                 let mut open = false;
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(
-                            reason.is_none(),
-                            egui::Checkbox::new(&mut checked, RichText::new(&d.ip).strong()),
-                        )
-                        .changed()
-                    {
-                        if checked {
-                            self.batch.marked.insert(i);
+                let fill = if checked { SELECT } else { Color32::WHITE };
+                egui::Frame::new()
+                    .fill(fill)
+                    .inner_margin(egui::Margin::symmetric(8, 3))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        let w = ui.available_width();
+                        let wide = w >= 760.;
+
+                        let title = if d.detail("alias").is_empty() {
+                            d.model.clone()
                         } else {
-                            self.batch.marked.remove(&i);
+                            format!("{} · {}", d.detail("alias"), d.model)
+                        };
+                        let org = ["client", "site", "groups"]
+                            .map(|k| d.detail(k))
+                            .into_iter()
+                            .filter(|v| !v.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                        let source = if org.is_empty() {
+                            d.detail("origins").to_string()
+                        } else {
+                            format!("{org} · {}", d.detail("origins"))
+                        };
+                        let text = |ui: &mut egui::Ui, width: f32, val: &str, color: Color32| {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(width, 20.),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.set_width(width);
+                                    ui.add(
+                                        egui::Label::new(RichText::new(val).color(color))
+                                            .truncate(),
+                                    )
+                                    .on_hover_text(val);
+                                },
+                            );
+                        };
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.;
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(147., 32.),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.set_width(147.);
+                                    if ui
+                                        .add_enabled(
+                                            reason.is_none(),
+                                            egui::Checkbox::new(
+                                                &mut checked,
+                                                RichText::new(&d.ip).strong(),
+                                            ),
+                                        )
+                                        .changed()
+                                    {
+                                        if checked {
+                                            self.batch.marked.insert(i);
+                                        } else {
+                                            self.batch.marked.remove(&i);
+                                        }
+                                    }
+                                },
+                            );
+                            self.list.favorites.button(ui, d);
+                            let free = w - 264.;
+                            let title_w = if wide { (free * 0.38).min(350.) } else { free };
+                            text(ui, title_w, &title, INK);
+                            if wide {
+                                text(
+                                    ui,
+                                    149.,
+                                    if d.mac.is_empty() {
+                                        "MAC pendente"
+                                    } else {
+                                        &d.mac
+                                    },
+                                    SLATE,
+                                );
+                                text(
+                                    ui,
+                                    (free - title_w - 161.).max(70.),
+                                    reason.unwrap_or(&source),
+                                    if reason.is_some() { NEW_DEVICE } else { SLATE },
+                                );
+                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    open = ui
+                                        .button("Abrir")
+                                        .on_hover_text("Localizar na descoberta")
+                                        .clicked();
+                                },
+                            );
+                        });
+                        if !wide {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().interact_size.y = 18.;
+                                ui.monospace(if d.mac.is_empty() {
+                                    "MAC pendente"
+                                } else {
+                                    &d.mac
+                                });
+                                text(
+                                    ui,
+                                    ui.available_width(),
+                                    reason.unwrap_or(&source),
+                                    if reason.is_some() { NEW_DEVICE } else { SLATE },
+                                );
+                            });
                         }
-                    }
-                    self.list.favorites.button(ui, d);
-                    inventory::labels_ui(ui, d);
-                    ui.strong(&d.model);
-                    ui.monospace(&d.mac);
-                    caption(ui, reason.unwrap_or(&d.source));
-                    open = ui.button("Abrir").clicked();
-                });
+                    });
                 if open {
                     self.select_device(i);
                     self.page = Page::Discovery;
                     return;
                 }
-                ui.separator();
             }
             return;
         }
@@ -844,11 +988,23 @@ impl App {
             let n = b.cursor;
             let item = &mut b.items[n];
             let d = &self.devices[item.index];
-            ui.label(format!(
-                "Revisão {} de {total} · {approved} aprovadas",
-                n + 1
-            ));
-            ui.add(egui::ProgressBar::new(n as f32 / total as f32).fill(GREEN));
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(format!("Câmera {} de {total}", n + 1));
+                caption(ui, &format!("{n} revisadas · {approved} aprovadas"));
+            });
+            let (r, _) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 5.), egui::Sense::hover());
+            ui.painter().rect_filled(r, 2, BORDER);
+            if n > 0 {
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_size(
+                        r.min,
+                        egui::vec2(r.width() * n as f32 / total as f32, 5.),
+                    ),
+                    2,
+                    DARK_GREEN,
+                );
+            }
             let mut check = false;
             let mut decision = None;
             card(ui, |ui| {
@@ -892,22 +1048,30 @@ impl App {
                         &mut item.password,
                         &mut item.note,
                     );
-                    ui.horizontal_wrapped(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut item.user)
-                                .desired_width(165.)
-                                .hint_text(if item.onvif {
+                    ui.scope(|ui| {
+                        ui.set_max_width(ui.available_width().min(500.));
+                        ui.columns(2, |col| {
+                            caption(
+                                &mut col[0],
+                                if item.onvif {
                                     "Usuário ONVIF"
                                 } else {
                                     "Usuário web"
-                                }),
-                        );
-                        ui.add(
-                            egui::TextEdit::singleline(&mut item.password)
-                                .password(true)
-                                .desired_width(165.)
-                                .hint_text("Senha"),
-                        );
+                                },
+                            );
+                            col[0].add(
+                                egui::TextEdit::singleline(&mut item.user)
+                                    .desired_width(f32::INFINITY)
+                                    .margin(egui::Margin::symmetric(7, 6)),
+                            );
+                            caption(&mut col[1], "Senha");
+                            col[1].add(
+                                egui::TextEdit::singleline(&mut item.password)
+                                    .password(true)
+                                    .desired_width(f32::INFINITY)
+                                    .margin(egui::Margin::symmetric(7, 6)),
+                            );
+                        });
                     });
                     check = primary(
                         ui,

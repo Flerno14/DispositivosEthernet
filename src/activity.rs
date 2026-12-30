@@ -591,27 +591,9 @@ impl App {
         self.request("export_csv");
     }
     pub(super) fn inventory_bar(&mut self, ui: &mut egui::Ui, rows: &[usize]) {
-        ui.horizontal_wrapped(|ui| {
-            if !self.map_view {
-                caption(
-                    ui,
-                    &format!("{} de {} dispositivos", rows.len(), self.devices.len()),
-                );
-            }
-            if !self.activity.refreshed.is_empty() {
-                caption(ui, &format!("Última busca · {}", self.activity.refreshed));
-            }
-            if ui
-                .add_enabled(
-                    !rows.is_empty() && self.busy.is_empty(),
-                    egui::Button::new("Exportar CSV"),
-                )
-                .on_hover_text("Salvar os dispositivos filtrados na ordem atual")
-                .clicked()
-            {
-                self.export_rows(rows);
-            }
-        });
+        if !self.activity.refreshed.is_empty() && ui.available_width() > 700. {
+            caption(ui, &format!("Última busca · {}", self.activity.refreshed));
+        }
         if !self.activity.unconfirmed.is_empty() {
             egui::CollapsingHeader::new(format!(
                 "Sem confirmação nesta busca · {}",

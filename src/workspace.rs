@@ -276,6 +276,10 @@ impl App {
                 self.list.reset_status();
             }
         }
+        let dense = self.page == Page::Discovery && self.dense_list;
+        if dense {
+            ui.spacing_mut().item_spacing.y = 2.;
+        }
         for &i in rows {
             let d = &self.devices[i];
             let selected = self.chosen == Some(i);
@@ -285,8 +289,8 @@ impl App {
             egui::Frame::new()
                 .fill(if selected { SELECT } else { Color32::WHITE })
                 .stroke((1., if selected { GREEN } else { BORDER }))
-                .corner_radius(7)
-                .inner_margin(9)
+                .corner_radius(if dense { 3 } else { 7 })
+                .inner_margin(egui::Margin::symmetric(9, if dense { 3 } else { 9 }))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         self.list.favorites.button(ui, d);
@@ -297,7 +301,7 @@ impl App {
                             |ui| {
                                 ui.set_width(w);
                                 ui.spacing_mut().interact_size.y = 19.;
-                                ui.spacing_mut().item_spacing.y = 3.;
+                                ui.spacing_mut().item_spacing.y = if dense { 0. } else { 3. };
                                 let model = if d.detail("alias").is_empty() {
                                     &d.model
                                 } else {
@@ -337,10 +341,14 @@ impl App {
                                         ui.add_sized(
                                             [134., 18.],
                                             egui::Label::new(
-                                                RichText::new(&d.mac)
-                                                    .monospace()
-                                                    .size(12.)
-                                                    .color(SLATE),
+                                                RichText::new(if d.mac.is_empty() {
+                                                    "MAC pendente"
+                                                } else {
+                                                    &d.mac
+                                                })
+                                                .monospace()
+                                                .size(12.)
+                                                .color(SLATE),
                                             )
                                             .halign(egui::Align::Min)
                                             .truncate(),
@@ -428,15 +436,55 @@ impl App {
                 self.filters_ui(ui);
             }
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.heading("Equipamentos");
-            if ready {
-                caption(ui, &format!("{} encontrados", self.devices.len()));
-            }
-            if ready && ui.button("Mosaico 2×2").clicked() {
-                self.open_mosaic();
-            }
-        });
+        let short = ui.ctx().screen_rect().height() < 550.;
+        if short {
+            ui.spacing_mut().item_spacing.y = 4.;
+        }
+        if ready {
+            let pending = self.list.status == device_list::StatusFilter::Pending;
+            let rows = if pending {
+                Vec::new()
+            } else {
+                self.list.rows(&self.devices)
+            };
+            ui.horizontal_wrapped(|ui| {
+                ui.heading("Equipamentos");
+                if !pending {
+                    ui.label(
+                        RichText::new(format!("{} de {}", rows.len(), self.devices.len()))
+                            .color(DARK_GREEN)
+                            .strong(),
+                    )
+                    .on_hover_text(format!("Última busca · {}", self.activity.refreshed));
+                }
+                let compact = ui.available_width() < 353.;
+                if !self.map_view && !pending {
+                    ui.toggle_value(
+                        &mut self.dense_list,
+                        if compact {
+                            "Compacta"
+                        } else {
+                            "Lista compacta"
+                        },
+                    )
+                    .on_hover_text("Alternar o espaçamento das linhas");
+                }
+                if ui.button("Mosaico 2×2").clicked() {
+                    self.open_mosaic();
+                }
+                if !pending
+                    && ui
+                        .add_enabled(
+                            !rows.is_empty(),
+                            egui::Button::new(if compact { "CSV" } else { "Exportar CSV" }),
+                        )
+                        .on_hover_text("Exportar os resultados filtrados na ordem atual")
+                        .clicked()
+                {
+                    self.export_rows(&rows);
+                }
+            });
+        }
         self.saved_devices(ui);
         if !ready {
             card(ui, |ui| {
@@ -456,7 +504,7 @@ impl App {
         self.search_ui(ui);
         self.organization_filters(ui);
         use device_list::StatusFilter::*;
-        let narrow_filters = ui.available_width() < 505.;
+        let narrow_filters = ui.available_width() < 490.;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 5.;
             ui.selectable_value(&mut self.map_view, false, "Lista");
@@ -559,7 +607,16 @@ impl App {
                 "Nenhum equipamento encontrado. Você pode informar o IP em Configuração.",
             );
         } else {
-            self.rows_ui(ui, &rows);
+            let height = ui.clip_rect().bottom() - ui.cursor().top();
+            if height >= 150. {
+                egui::ScrollArea::vertical()
+                    .id_salt("discovery-list")
+                    .max_height(height)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| self.rows_ui(ui, &rows));
+            } else {
+                self.rows_ui(ui, &rows);
+            }
         }
         if width < TWO && before != self.chosen {
             ui.scroll_to_rect(
@@ -574,22 +631,13 @@ impl App {
             .iter()
             .filter(|&&i| self.devices[i].source == "Cache ARP")
             .count();
-        ui.horizontal_wrapped(|ui| {
-            let count = if rows.len() == self.devices.len() {
-                format!("{} dispositivos", rows.len())
-            } else {
-                format!("{} de {} dispositivos", rows.len(), self.devices.len())
-            };
-            ui.heading(count);
+        if ui.ctx().screen_rect().width() >= THREE {
             if let Some((a, b)) = self.scanned_range {
-                caption(
-                    ui,
-                    &format!("{} – {}", Ipv4Addr::from(a), Ipv4Addr::from(b)),
-                );
+                ui.strong(format!("{} – {}", Ipv4Addr::from(a), Ipv4Addr::from(b)));
             } else {
                 caption(ui, "Busca local");
             }
-        });
+        }
         ui.horizontal_wrapped(|ui| {
             let mut key = |color: Color32, text: String| {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(12., 12.), egui::Sense::hover());

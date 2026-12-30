@@ -70,8 +70,54 @@ struct Edit {
     labels: Labels,
     remove: bool,
 }
+#[derive(Default, Copy, Clone, PartialEq)]
+enum CatalogOrder {
+    Address,
+    Name,
+    #[default]
+    Client,
+    Last,
+}
+
+fn catalog_fields(width: f32) -> [f32; 4] {
+    // Available space after the selection column, end actions and inner margins.
+    let space = width - 40. - if width >= 760. { 249. } else { 107. };
+    let client = if width >= 760. {
+        (space * 0.24).clamp(122., 285.)
+    } else {
+        0.
+    };
+    let seen = if width >= 960. { 164. } else { 0. };
+    [150., space - 150. - client - seen, client, seen]
+}
+fn cell(ui: &mut egui::Ui, x: f32, w: f32, first: &str, second: &str, color: Color32) {
+    if w <= 0. {
+        return;
+    }
+    let top = ui.max_rect().top() + if second.is_empty() { 16. } else { 6. };
+    let mut col = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
+        egui::pos2(ui.max_rect().left() + x, top),
+        egui::vec2(w - 8., 41.),
+    )));
+    col.spacing_mut().item_spacing.y = 2.;
+    col.add(
+        egui::Label::new(
+            RichText::new(if first.is_empty() { "—" } else { first })
+                .color(color)
+                .strong(),
+        )
+        .truncate(),
+    )
+    .on_hover_text(first);
+    if !second.is_empty() {
+        col.add(egui::Label::new(RichText::new(second).color(SLATE).size(13.)).truncate())
+            .on_hover_text(second);
+    }
+}
 #[derive(Default)]
 pub(super) struct Inventory {
+    sort: CatalogOrder,
+    reverse: bool,
     backups: backup::Backups,
     cached: Option<(Filter, std::rc::Rc<Vec<String>>)>,
     choices: Option<std::rc::Rc<(BTreeSet<String>, BTreeSet<String>)>>,
@@ -401,15 +447,29 @@ impl Inventory {
             })
             .map(|(k, _)| k.clone())
             .collect::<Vec<_>>();
-        keys.sort_by_cached_key(|key| {
-            let r = &self.records[key];
-            (
-                r.labels.client.to_lowercase(),
-                r.labels.site.to_lowercase(),
-                r.labels.alias.to_lowercase(),
-                r.ip.parse::<std::net::Ipv4Addr>().ok(),
-            )
-        });
+        let records = &self.records;
+        match self.sort {
+            CatalogOrder::Address => {
+                keys.sort_by_cached_key(|k| records[k].ip.parse::<std::net::Ipv4Addr>().ok())
+            }
+            CatalogOrder::Name => keys.sort_by_cached_key(|k| {
+                let r = &records[k];
+                (r.labels.alias.to_lowercase(), r.model.to_lowercase())
+            }),
+            CatalogOrder::Last => keys.sort_by(|a, b| records[a].seen.cmp(&records[b].seen)),
+            CatalogOrder::Client => keys.sort_by_cached_key(|key| {
+                let r = &self.records[key];
+                (
+                    r.labels.client.to_lowercase(),
+                    r.labels.site.to_lowercase(),
+                    r.labels.alias.to_lowercase(),
+                    r.ip.parse::<std::net::Ipv4Addr>().ok(),
+                )
+            }),
+        }
+        if self.reverse {
+            keys.reverse();
+        }
         keys
     }
     fn csv(&self, keys: &[String], live: &BTreeMap<String, usize>) -> String {
@@ -742,12 +802,30 @@ impl App {
             || !list.client.is_empty()
             || !list.group.is_empty()
         {
-            filter_pair(ui, &mut list.client, &mut list.group, &clients, &tags);
-            if (!list.client.is_empty() || !list.group.is_empty())
-                && ui.button("Limpar organização").clicked()
-            {
-                list.client.clear();
-                list.group.clear();
+            let summary = [list.client.as_str(), list.group.as_str()]
+                .into_iter()
+                .filter(|v| !v.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let mut controls = |ui: &mut egui::Ui| {
+                filter_pair(ui, &mut list.client, &mut list.group, &clients, &tags);
+                if (!list.client.is_empty() || !list.group.is_empty())
+                    && ui.button("Limpar organização").clicked()
+                {
+                    list.client.clear();
+                    list.group.clear();
+                }
+            };
+            if ui.ctx().screen_rect().height() < 550. || ui.available_width() < 390. {
+                egui::CollapsingHeader::new(if summary.is_empty() {
+                    "Cliente e grupo".to_owned()
+                } else {
+                    format!("Filtro · {summary}")
+                })
+                .id_salt("org-filter")
+                .show(ui, |ui| controls(ui));
+            } else {
+                controls(ui);
             }
         }
     }
@@ -860,28 +938,16 @@ impl App {
             })
             .clone();
         let (clients, tags) = choices.as_ref();
-        ui.horizontal_wrapped(|ui| {
-            for (value, label) in [
-                (inv.records.len(), "equipamentos"),
-                (clients.len(), "clientes"),
-                (tags.len(), "grupos"),
-                (live.len(), "na busca atual"),
-            ] {
-                ui.label(
-                    RichText::new(value.to_string())
-                        .size(19.)
-                        .strong()
-                        .color(DARK_GREEN),
-                );
-                caption(ui, label);
-                ui.add_space(7.);
-            }
-        });
-        caption(
-            ui,
-            "Dados da última leitura. Um IP salvo não confirma conexão atual.",
-        );
-        card(ui, |ui| {
+        if ui.available_width() >= 730. {
+            caption(ui,&format!("Clientes · {}     Grupos · {}     Na busca atual · {}     |     Um IP salvo não confirma conexão atual.",clients.len(),tags.len(),live.len()));
+        } else {
+            caption(
+                ui,
+                "Dados da última leitura. Um IP salvo não confirma conexão atual.",
+            );
+        }
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.;
             inventory_filters(ui, inv, &clients, &tags);
             ui.horizontal_wrapped(|ui| {
                 if ui
@@ -944,8 +1010,14 @@ impl App {
                 keys.len(),
                 inv.records.len()
             ));
-            export = primary(ui, "Exportar filtro · CSV", !keys.is_empty());
-            if ui.button("Marcar filtrados").clicked() {
+            export = ui
+                .add_enabled(!keys.is_empty(), egui::Button::new("Exportar CSV"))
+                .on_hover_text("Exportar os equipamentos filtrados")
+                .clicked();
+            if ui
+                .add_enabled(!keys.is_empty(), egui::Button::new("Marcar filtrados"))
+                .clicked()
+            {
                 inv.selected = keys.iter().cloned().collect();
                 inv.reviewing = false;
             }
@@ -964,92 +1036,232 @@ impl App {
         let mut edit = None;
         let mut locate = None;
         let width = ui.available_width();
-        let compact = width < 490.;
-        let pitch = if compact { 166. } else { 130. };
-        let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(width, pitch * keys.len() as f32),
-            egui::Sense::hover(),
-        );
-        let clip = ui.clip_rect();
-        let start = ((clip.top() - rect.top()) / pitch).floor().max(0.) as usize;
-        let end = (((clip.bottom() - rect.top()) / pitch).ceil().max(0.) as usize).min(keys.len());
-        for index in start..end {
-            let key = &keys[index];
-            let r = &inv.records[key];
-            let l = &r.labels;
-            let bounds = egui::Rect::from_min_size(
-                rect.min + egui::vec2(0., index as f32 * pitch),
-                egui::vec2(width, pitch - 6.),
-            );
-            ui.painter().rect_filled(bounds, 7., Color32::WHITE);
-            let mut line = ui.new_child(
-                egui::UiBuilder::new()
-                    .id_salt(key)
-                    .max_rect(bounds.shrink(8.)),
-            );
-            line.set_clip_rect(bounds.intersect(clip));
-            line.spacing_mut().item_spacing = egui::vec2(6., 2.);
-            line.horizontal(|ui| {
-                let mut selected = inv.selected.contains(key);
-                if ui
-                    .checkbox(&mut selected, "")
-                    .on_hover_text("Marcar para organizar")
-                    .changed()
-                {
-                    if selected {
-                        inv.selected.insert(key.clone());
-                    } else {
-                        inv.selected.remove(key);
-                    }
-                    inv.reviewing = false;
-                }
-                ui.strong(&r.ip);
-                let title = [&l.alias, &r.model]
-                    .into_iter()
-                    .filter(|v| !v.is_empty())
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                ui.add(egui::Label::new(RichText::new(&title).strong()).truncate())
-                    .on_hover_text(title);
-            });
-            let client = if l.client.is_empty() {
-                "Sem cliente"
-            } else {
-                &l.client
-            };
-            let labels = [client, &l.site, &l.groups]
-                .into_iter()
-                .filter(|v| !v.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ");
-            line.add(egui::Label::new(RichText::new(&labels).color(DARK_GREEN)).truncate())
-                .on_hover_text(labels);
-            let status = if live.contains_key(key) {
-                "Na busca atual"
-            } else {
-                "Sem confirmação atual"
-            };
-            let meta = format!("{key}   ·   {status}   ·   {}", r.seen);
-            line.add(egui::Label::new(RichText::new(&meta).color(SLATE)).truncate())
-                .on_hover_text(meta);
-            line.horizontal_wrapped(|ui| {
-                if ui.button("Dados salvos").clicked() {
-                    inv.details = Some(key.clone());
-                }
-                if ui.button("Editar").clicked() {
-                    edit = Some(key.clone());
-                }
-                if ui.button("Copiar IP").clicked() {
-                    ui.ctx().copy_text(r.ip.clone());
-                }
-                if let Some(&i) = live.get(key) {
-                    if ui.button("Localizar").clicked() {
-                        locate = Some(i);
-                    }
-                }
-            });
+        if keys.is_empty() {
+            caption(ui, "Nenhum equipamento corresponde aos filtros.");
+            return;
         }
+        let compact = width < 760.;
+        let sizes = catalog_fields(width);
+        let mut next = None;
+        let (bar, _) = ui.allocate_exact_size(egui::vec2(width, 32.), egui::Sense::hover());
+        ui.painter()
+            .rect_filled(bar, 4, Color32::from_rgb(229, 235, 233));
+        let mut x = 40.;
+        for ((order, label), w) in [
+            (CatalogOrder::Address, "IP / MAC"),
+            (CatalogOrder::Name, "Equipamento"),
+            (CatalogOrder::Client, "Cliente"),
+            (CatalogOrder::Last, "Última leitura"),
+        ]
+        .into_iter()
+        .zip(sizes)
+        {
+            if w <= 0. {
+                continue;
+            }
+            let r =
+                egui::Rect::from_min_size(bar.min + egui::vec2(x, 0.), egui::vec2(w, bar.height()));
+            let active = inv.sort == order;
+            let resp = ui
+                .interact(
+                    r,
+                    ui.id().with(("sort-catalog", label)),
+                    egui::Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(format!("Ordenar por {label}"));
+            let title_rect = ui.painter().text(
+                r.left_center(),
+                egui::Align2::LEFT_CENTER,
+                label,
+                egui::FontId::proportional(13.),
+                if active || resp.hovered() {
+                    DARK_GREEN
+                } else {
+                    INK
+                },
+            );
+            if active {
+                let c = title_rect.right_center() + egui::vec2(10., 0.);
+                let s = if inv.reverse { 1. } else { -1. };
+                ui.painter().add(egui::Shape::convex_polygon(
+                    vec![
+                        c + egui::vec2(-4., -s * 2.5),
+                        c + egui::vec2(4., -s * 2.5),
+                        c + egui::vec2(0., s * 2.5),
+                    ],
+                    DARK_GREEN,
+                    egui::Stroke::NONE,
+                ));
+            }
+            if resp.clicked() {
+                next = Some(order);
+            }
+            x += w;
+        }
+        ui.painter().text(
+            bar.right_center() - egui::vec2(if compact { 54. } else { 129. }, 0.),
+            egui::Align2::CENTER_CENTER,
+            "Ações",
+            egui::FontId::proportional(13.),
+            INK,
+        );
+        if let Some(order) = next {
+            inv.reverse = if inv.sort == order {
+                !inv.reverse
+            } else {
+                order == CatalogOrder::Last
+            };
+            inv.sort = order;
+            inv.cached = None;
+            ui.ctx().request_repaint();
+        }
+        let height = ui.clip_rect().bottom() - ui.cursor().top();
+        egui::ScrollArea::vertical()
+            .id_salt("catalog-table")
+            .auto_shrink([false, true])
+            .max_height(height.max(158.))
+            .show(ui, |ui| {
+                let pitch = 52.;
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(width, pitch * keys.len() as f32),
+                    egui::Sense::hover(),
+                );
+                let clip = ui.clip_rect();
+                let start = ((clip.top() - rect.top()) / pitch).floor().max(0.) as usize;
+                let end = (((clip.bottom() - rect.top()) / pitch).ceil().max(0.) as usize)
+                    .min(keys.len());
+                for index in start..end {
+                    let key = &keys[index];
+                    let r = &inv.records[key];
+                    let l = &r.labels;
+                    let bounds = egui::Rect::from_min_size(
+                        rect.min + egui::vec2(0., index as f32 * pitch),
+                        egui::vec2(width, pitch - 1.),
+                    );
+                    let mut selected = inv.selected.contains(key);
+                    let hover = ui.rect_contains_pointer(bounds);
+                    let fill = if selected {
+                        SELECT
+                    } else if hover {
+                        Color32::from_rgb(242, 249, 245)
+                    } else {
+                        Color32::WHITE
+                    };
+                    ui.painter().rect_filled(bounds, 0, fill);
+                    let mut line =
+                        ui.new_child(egui::UiBuilder::new().id_salt(key).max_rect(bounds));
+                    line.set_clip_rect(bounds.intersect(clip));
+                    let check = egui::Rect::from_min_size(
+                        bounds.min + egui::vec2(8., 9.),
+                        egui::vec2(25., 32.),
+                    );
+                    if line
+                        .put(check, egui::Checkbox::new(&mut selected, ""))
+                        .on_hover_text("Marcar para organizar")
+                        .changed()
+                    {
+                        if selected {
+                            inv.selected.insert(key.clone());
+                        } else {
+                            inv.selected.remove(key);
+                        }
+                        inv.reviewing = false;
+                    }
+                    let client = if l.client.is_empty() {
+                        "Sem cliente"
+                    } else {
+                        &l.client
+                    };
+                    let place = [l.site.as_str(), l.groups.as_str()]
+                        .into_iter()
+                        .filter(|v| !v.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    let name = if l.alias.is_empty() {
+                        &r.model
+                    } else {
+                        &l.alias
+                    };
+                    let current = live.get(key).copied();
+                    let status = if current.is_some() {
+                        "Na busca atual"
+                    } else {
+                        "Sem confirmação"
+                    };
+                    let sub = if compact {
+                        format!("{client} · {status}")
+                    } else if sizes[3] == 0. {
+                        format!("{status} · {}", r.seen)
+                    } else if l.alias.is_empty() {
+                        r.kind.clone()
+                    } else {
+                        r.model.clone()
+                    };
+                    let mut pos = 40.;
+                    for (w, (first, second, color)) in sizes.into_iter().zip([
+                        (r.ip.as_str(), key.as_str(), DARK_GREEN),
+                        (name.as_str(), sub.as_str(), INK),
+                        (client, place.as_str(), INK),
+                        (
+                            r.seen.as_str(),
+                            status,
+                            if current.is_some() { DARK_GREEN } else { INK },
+                        ),
+                    ]) {
+                        cell(&mut line, pos, w, first, second, color);
+                        pos += w;
+                    }
+                    let mut actions = line.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(egui::Rect::from_min_max(
+                                bounds.min + egui::vec2(pos, 0.),
+                                bounds.max,
+                            ))
+                            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                    );
+                    actions.spacing_mut().item_spacing.x = 5.;
+                    actions.spacing_mut().button_padding.x = 7.;
+                    if !compact {
+                        if actions.button("Copiar IP").clicked() {
+                            actions.ctx().copy_text(r.ip.clone());
+                        }
+                        if actions
+                            .add_enabled(current.is_some(), egui::Button::new("Localizar"))
+                            .on_disabled_hover_text("Ausente da busca atual")
+                            .clicked()
+                        {
+                            locate = current;
+                        }
+                    }
+                    actions.menu_button("Ações", |ui| {
+                        if ui.button("Dados salvos").clicked() {
+                            inv.details = Some(key.clone());
+                            ui.close_menu();
+                        }
+                        if ui.button("Editar cadastro").clicked() {
+                            edit = Some(key.clone());
+                            ui.close_menu();
+                        }
+                        if compact {
+                            if ui.button("Copiar IP").clicked() {
+                                ui.ctx().copy_text(r.ip.clone());
+                                ui.close_menu();
+                            }
+                            if ui
+                                .add_enabled(
+                                    current.is_some(),
+                                    egui::Button::new("Localizar na busca"),
+                                )
+                                .clicked()
+                            {
+                                locate = current;
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                }
+            });
         if let Some(key) = edit {
             inv.edit_record(&key);
         }
@@ -1164,6 +1376,33 @@ impl Inventory {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn table_layout_and_numeric_order() {
+        use super::*;
+        for w in [475., 525., 759., 760., 830., 959., 960., 1290., 1920.] {
+            let cols = catalog_fields(w);
+            assert!(cols[1] >= 140.);
+            let used = cols.iter().sum::<f32>() + 40. + if w >= 760. { 249. } else { 107. };
+            assert!((used - w).abs() < 1.);
+        }
+        let mut inv = Inventory::default();
+        for (n, ip) in ["192.0.2.101", "192.0.2.20", "192.0.2.2"]
+            .iter()
+            .enumerate()
+        {
+            inv.records.insert(
+                n.to_string(),
+                Record {
+                    ip: ip.to_string(),
+                    ..Default::default()
+                },
+            );
+        }
+        inv.sort = CatalogOrder::Address;
+        assert_eq!(inv.visible(&BTreeMap::new()), ["2", "1", "0"]);
+        inv.reverse = true;
+        assert_eq!(inv.visible(&BTreeMap::new()), ["0", "1", "2"]);
+    }
     #[test]
     fn filter_bounds_on_resize() {
         use super::*;

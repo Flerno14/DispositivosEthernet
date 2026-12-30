@@ -128,6 +128,7 @@ struct App {
     activity: activity::Activity,
     vault: credentials::Vault,
     map_view: bool,
+    dense_list: bool,
     scanned_range: Option<(u32, u32)>,
     list: DeviceList,
     maintenance: maintenance::Form,
@@ -190,6 +191,7 @@ impl App {
             activity: Default::default(),
             vault: Default::default(),
             map_view: false,
+            dense_list: true,
             scanned_range: None,
             list: Default::default(),
             maintenance: Default::default(),
@@ -2073,6 +2075,7 @@ impl eframe::App for App {
                     }));
                 });
             });
+        self.batch_footer(ctx);
         self.workspace_panels(ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(WALL).inner_margin(
@@ -2084,7 +2087,12 @@ impl eframe::App for App {
             ))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
-                    .id_salt(("workspace", self.page as u8, self.map_view))
+                    .id_salt((
+                        "workspace",
+                        self.page as u8,
+                        self.map_view,
+                        (self.page == Page::Batch).then(|| self.batch.review_position()),
+                    ))
                     .scroll_bar_visibility(
                         egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
                     )
