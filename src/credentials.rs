@@ -139,6 +139,30 @@ impl Default for Vault {
         }
     }
 }
+fn apply_profile(
+    login: Result<Login, String>,
+    user: &mut String,
+    password: &mut String,
+    notice: &mut String,
+) -> bool {
+    match login {
+        Ok(login) => {
+            *user = login.user;
+            *password = login.password;
+            *notice = "Credencial preenchida. Confira o destino.".into();
+            true
+        }
+        Err(msg) => {
+            *notice = if user.is_empty() && password.is_empty() {
+                msg
+            } else {
+                format!("Campos mantidos. {msg}")
+            };
+            false
+        }
+    }
+}
+
 impl Vault {
     pub(super) fn is_personal(&self) -> bool {
         self.personal
@@ -198,19 +222,7 @@ impl Vault {
             ] {
                 if let Some(key) = key {
                     if ui.button(label).clicked() {
-                        match self.load(&key) {
-                            Ok(login) => {
-                                *user = login.user;
-                                *password = login.password;
-                                changed = true;
-                                *notice = "Credencial preenchida. Confira o destino.".into();
-                            }
-                            Err(msg) => {
-                                password.clear();
-                                changed = true;
-                                *notice = msg;
-                            }
-                        }
+                        changed |= apply_profile(self.load(&key), user, password, notice);
                     }
                 }
             }
@@ -353,6 +365,28 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn missing_profile_preserves_both_fields() {
+        let (mut u, mut p, mut notice) = ("manual".into(), "sample".into(), String::new());
+        assert!(!apply_profile(
+            Err("Perfil ausente".into()),
+            &mut u,
+            &mut p,
+            &mut notice
+        ));
+        assert_eq!((&*u, &*p), ("manual", "sample"));
+        assert!(notice.contains("mantidos") && !notice.contains(&p));
+        assert!(apply_profile(
+            Ok(Login {
+                user: "novo".into(),
+                password: "example".into()
+            }),
+            &mut u,
+            &mut p,
+            &mut notice
+        ));
+        assert_eq!((&*u, &*p), ("novo", "example"));
+    }
     #[test]
     fn switching_profile_clears_login_and_delete_state() {
         let mut v = Vault::default();

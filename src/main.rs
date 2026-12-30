@@ -164,6 +164,7 @@ struct App {
     scanned_range: Option<(u32, u32)>,
     list: DeviceList,
     maintenance: maintenance::Form,
+    conflict_view: Option<String>,
     details: Option<usize>,
     review_login: (String, String),
     info_user: String,
@@ -228,6 +229,7 @@ impl App {
             scanned_range: None,
             list: Default::default(),
             maintenance: Default::default(),
+            conflict_view: None,
             details: None,
             review_login: Default::default(),
             info_user: String::new(),
@@ -287,6 +289,7 @@ impl App {
         self.review_login = Default::default();
         self.vault.reset();
         self.maintenance = Default::default();
+        self.conflict_view = None;
         self.details = None;
         self.info_password.clear();
         self.retry_password.clear();
@@ -1216,6 +1219,47 @@ impl App {
         Ok(())
     }
     fn device_modal(&mut self, ctx: &egui::Context) -> Option<egui::Rect> {
+        if let Some(ip) = self.conflict_view.as_deref() {
+            let mut close = false;
+            let modal = egui::Modal::new(egui::Id::new("conflict-view")).show(ctx, |ui| {
+                ui.set_width((ctx.screen_rect().width() - 80.).clamp(260., 490.));
+                ui.heading("Conferir identificação");
+                ui.colored_label(Color32::DARK_RED, format!("{ip} · Acesso bloqueado"));
+                egui::ScrollArea::vertical()
+                    .id_salt(("conflict", ip))
+                    .max_height((ctx.screen_rect().height() - 180.).max(130.))
+                    .show(ui, |ui| {
+                        if let Some(d) = self.devices.iter().find(|d| d.ip == ip && d.blocked()) {
+                            ui.label(d.warning());
+                        }
+                        for d in self.devices.iter().filter(|d| d.ip == ip) {
+                            ui.separator();
+                            if !d.model.is_empty() {
+                                ui.strong(&d.model);
+                            }
+                            detail_row(ui, "MAC", &d.mac);
+                            detail_row(ui, "Fontes", d.detail("origins"));
+                            for (key, label) in
+                                [("mac_origins", "Origem do MAC"), ("serial", "Série")]
+                            {
+                                if !d.detail(key).is_empty() {
+                                    detail_row(ui, label, d.detail(key));
+                                }
+                            }
+                        }
+                    });
+                ui.separator();
+                caption(
+                    ui,
+                    "Dados da última busca, inclusive equipamentos fora do filtro.",
+                );
+                close = ui.button("Fechar").clicked();
+            });
+            if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.conflict_view = None;
+            }
+            return Some(modal.response.rect);
+        }
         if let Some(index) = self.details {
             let d = self.devices[index].clone();
             let mut close = false;
@@ -1455,6 +1499,7 @@ impl App {
             let can_search = ui.is_enabled()
                 && self.preview.is_none()
                 && self.mosaic.is_none()
+                && self.conflict_view.is_none()
                 && self.details.is_none()
                 && link.usable()
                 && range_ready;
@@ -2049,7 +2094,21 @@ fn detail_row(ui: &mut egui::Ui, label: &str, value: &str) {
         });
     }
 }
-fn eye_button(ui: &mut egui::Ui, ip: &str) -> bool {
+fn eye_button(ui: &mut egui::Ui, d: &Device) -> bool {
+    let ip = &d.ip;
+    if d.blocked() {
+        let label = format!("Ver conflito de identificação em {ip}");
+        let button = ui
+            .add(
+                egui::Button::new(RichText::new("!").strong().color(Color32::DARK_RED))
+                    .min_size(egui::vec2(38., 30.)),
+            )
+            .on_hover_text(&label);
+        button.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label.clone())
+        });
+        return button.clicked();
+    }
     let response = ui
         .add(egui::Button::new("").min_size(egui::vec2(38., 30.)))
         .on_hover_text(format!("Ver informações de {ip}"));
@@ -2145,6 +2204,7 @@ impl eframe::App for App {
         if self.busy.is_empty()
             && !self.polling
             && !self.confirm
+            && self.conflict_view.is_none()
             && self.details.is_none()
             && self.preview.is_none()
             && self.mosaic.is_none()

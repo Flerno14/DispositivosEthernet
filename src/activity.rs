@@ -26,6 +26,14 @@ struct Event {
     action: String,
     target: String,
     result: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attention: Option<bool>,
+}
+impl Event {
+    fn requires_attention(&self) -> bool {
+        self.attention
+            .unwrap_or_else(|| needs_attention(&self.result))
+    }
 }
 
 fn needs_attention(result: &str) -> bool {
@@ -35,6 +43,11 @@ fn needs_attention(result: &str) -> bool {
         "Pendente",
         "Sem confirmação",
         "Interrompida",
+        "Resultado desconhecido",
+        "Retorno do painel não confirmado",
+        "Componente indisponível",
+        "Consulta interrompida",
+        "Espera encerrada pelo usuário",
     ]
     .iter()
     .any(|prefix| result.starts_with(prefix))
@@ -52,6 +65,8 @@ pub(super) struct Activity {
     warning: String,
     target: String,
     pub(super) refreshed: String,
+    pub(super) scan_link: String,
+    pub(super) partial_scan: bool,
     absent: Vec<String>,
     before_partial: Option<Vec<Device>>,
     pub(super) unconfirmed: Vec<Device>,
@@ -190,8 +205,20 @@ impl Activity {
         mac: &str,
         serial: &str,
     ) {
+        self.record_classified(op, target, result, mac, serial, needs_attention(result));
+    }
+    pub(super) fn record_classified(
+        &mut self,
+        op: &str,
+        target: String,
+        result: &str,
+        mac: &str,
+        serial: &str,
+        attention: bool,
+    ) {
         if let Some(name) = action(op) {
             self.events.push_front(Event {
+                attention: Some(attention),
                 mac: favorites::normalized_mac(mac).unwrap_or_default(),
                 serial: serial.to_owned(),
                 when: now(),
@@ -232,6 +259,8 @@ impl Activity {
         self.before_partial = None;
         self.unconfirmed.clear();
         self.refreshed.clear();
+        self.scan_link.clear();
+        self.partial_scan = false;
         self.absent.clear();
     }
     pub(super) fn begin(&mut self, op: &str, req: &Value) {
@@ -346,7 +375,7 @@ impl App {
             .take()
             .ok_or("Busca sem interface de origem.")?;
         let link = self.connection();
-        if (id, ip) != (link.id, link.ip) {
+        if id != link.id || ip != link.ip {
             return Err("Interface alterada durante a busca. Busque novamente.".into());
         }
         let compare = self.scanned && range == self.scanned_range;
@@ -490,6 +519,8 @@ impl App {
         }
         self.scanned_range = range;
         self.scanned = true;
+        self.activity.scan_link = link.label();
+        self.activity.partial_scan = partial;
         self.activity.refreshed = when;
         Ok(())
     }
@@ -529,12 +560,16 @@ impl App {
         if serial.is_empty() {
             serial = self.inventory.known_serial(&key).to_owned();
         }
-        let outcome = if op == "apply"
+        let uncertain = op == "apply"
             && self
                 .verification
                 .as_ref()
-                .is_some_and(|p| p["verifyOnly"] == true)
-        {
+                .is_some_and(|p| p["verifyOnly"] == true);
+        let attention = uncertain
+            || result.is_err()
+            || (op == "scan" && self.error)
+            || (op == "verify_mac" && self.verification.is_some());
+        let outcome = if uncertain {
             "Resultado desconhecido".into()
         } else if result.is_err() {
             "Falha".into()
@@ -565,7 +600,7 @@ impl App {
             self.activity.exporting_batch = false;
         }
         self.activity
-            .record_for(&op, target, &outcome, &mac, &serial);
+            .record_classified(&op, target, &outcome, &mac, &serial, attention);
         result
     }
     pub(super) fn save_inventory(&mut self, data: &Value) -> Result<(), String> {
@@ -716,7 +751,7 @@ impl App {
         let mut shown = 0;
         card(ui, |ui| {
             for e in &a.events {
-                if (a.attention && !needs_attention(&e.result))
+                if (a.attention && !e.requires_attention())
                     || ![&e.when, &e.action, &e.target, &e.result, &e.mac, &e.serial]
                         .iter()
                         .any(|s| s.to_lowercase().contains(&query))
@@ -739,9 +774,9 @@ impl App {
                     if !e.target.is_empty() {
                         ui.label(&e.target);
                     }
-                    let color = if e.result == "Falha" {
+                    let color = if e.result.starts_with("Falha") {
                         Color32::DARK_RED
-                    } else if e.result.starts_with("Parcial") || e.result == "Pendente" {
+                    } else if e.requires_attention() {
                         NEW_DEVICE
                     } else {
                         SLATE
@@ -773,6 +808,34 @@ mod tests {
         assert!(!absent.contains(&"Origem") && !absent.contains(&"MAC"));
         d.info.insert("serial".into(), "ABC".into());
         assert!(!missing_details(&d).contains(&"Número de série"));
+    }
+    #[test]
+    fn legacy_and_structured_results() {
+        for (msg, expected) in [
+            ("Resultado desconhecido", true),
+            ("Retorno do painel não confirmado no prazo.", true),
+            ("Componente indisponível.", true),
+            ("Sem confirmação", true),
+            ("Falha · Mosaico", true),
+            ("Pendente", true),
+            ("Concluída", false),
+            (
+                "Consulta interrompida. Verifique a interface e o painel.",
+                true,
+            ),
+            ("Espera encerrada pelo usuário.", true),
+            ("Painel voltou a responder após indisponibilidade.", false),
+        ] {
+            let event: Event =
+                serde_json::from_value(json!({"when":"","action":"","target":"","result":msg}))
+                    .unwrap();
+            assert_eq!(event.requires_attention(), expected, "{msg}");
+        }
+        let mut a = Activity::from_path(None);
+        a.record_classified("return_status", "".into(), "Texto alterado", "", "", true);
+        let event: Event =
+            serde_json::from_slice(&serde_json::to_vec(&a.events[0]).unwrap()).unwrap();
+        assert!(event.requires_attention());
     }
     #[test]
     fn attention_results() {

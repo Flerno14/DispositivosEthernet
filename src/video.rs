@@ -229,6 +229,7 @@ impl Stream {
 
 pub(super) struct Preview {
     small: bool,
+    preferences_open: bool,
     stats: metrics::Stats,
     device: Device,
     user: String,
@@ -248,6 +249,7 @@ impl Preview {
         Self {
             device,
             small: false,
+            preferences_open: false,
             stats: Default::default(),
             user: String::new(),
             password: String::new(),
@@ -350,7 +352,20 @@ impl App {
         let Some(p) = self.preview.as_mut() else {
             return;
         };
-        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let escape = ctx.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key {
+                        key: egui::Key::Escape,
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    }
+                )
+            })
+        });
+        let mut close = escape && !p.preferences_open && !ctx.memory(|m| m.any_popup_open());
         let mut stop = false;
         match p.poll(ctx) {
             Ok(true) => self.activity.record_for(
@@ -410,10 +425,15 @@ impl App {
                     ui.horizontal_wrapped(|ui|{
                         if ui.selectable_value(&mut p.rtsp,false,"Painel web · CGI").changed(){p.notice.clear();}
                         if ui.selectable_value(&mut p.rtsp,true,"RTSP · H.264 / H.265").changed(){p.profile=p.profile.min(1);p.notice.clear();}
-                        ui.menu_button("Preferências",|ui|{
+                        // egui 0.31 runs the closure while open, but only returns its value on dismissal.
+                        p.preferences_open=false;
+                        let _menu=ui.menu_button("Preferências",|ui|{
+                            p.preferences_open=true;
                             ui.set_max_width(260.);
                             if path.is_some(){p.settings_ui(ui,path.as_deref());}else{caption(ui,"Pasta local indisponível.");}
                         });
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("video-menu-center"),_menu.response.rect.center()));
                     });
                     if p.rtsp{
                         ui.horizontal_wrapped(|ui|{
@@ -628,6 +648,76 @@ mod tests {
             );
             assert!(!out.shapes.is_empty());
         }
+        let p = app.preview.as_mut().unwrap();
+        p.rtsp = false;
+        p.password = "sample".into();
+        let ctx = egui::Context::default();
+        navigation::style(&ctx);
+        let frame = |app: &mut App, events| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(525., 430.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.preview_ui(ctx),
+            );
+        };
+        for _ in 0..6 {
+            frame(&mut app, vec![]);
+        }
+        let pos = ctx.data(|d| {
+            d.get_temp::<egui::Pos2>(egui::Id::new("video-menu-center"))
+                .unwrap()
+        });
+        frame(&mut app, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                &mut app,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                }],
+            );
+        }
+        frame(&mut app, vec![]);
+        assert!(app.preview.as_ref().unwrap().preferences_open);
+        let key = |repeat| egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(key(false), |ctx| app.preview_ui(ctx));
+        assert_eq!(app.preview.as_ref().unwrap().password, "sample");
+        assert!(!app.preview.as_ref().unwrap().preferences_open);
+        let _ = ctx.run(key(true), |ctx| app.preview_ui(ctx));
+        assert!(app.preview.is_some());
+        let _ = ctx.run(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: false,
+                    repeat: false,
+                    modifiers: Default::default(),
+                }],
+                ..Default::default()
+            },
+            |ctx| app.preview_ui(ctx),
+        );
+        let _ = ctx.run(key(false), |ctx| app.preview_ui(ctx));
+        assert!(app.preview.is_none());
+        app.open_preview(0);
         app.clear_link();
         assert!(app.preview.is_none());
     }

@@ -30,6 +30,7 @@ const TWO: f32 = 830.;
 impl App {
     fn show_info(&mut self, i: usize) {
         if self.devices[i].blocked() {
+            self.conflict_view = Some(self.devices[i].ip.clone());
             self.status = self.devices[i].warning();
             self.error = true;
             return;
@@ -185,8 +186,8 @@ impl App {
                 ui,
                 "Há MACs diferentes para este endereço. Confira as conexões e repita a busca.",
             );
-            for item in self.devices.iter().filter(|other| other.ip == d.ip) {
-                ui.monospace(&item.mac);
+            if ui.button("Ver conflito").clicked() {
+                self.show_info(i);
             }
             return;
         }
@@ -233,7 +234,7 @@ impl App {
                         .on_hover_text("Trocar dispositivo");
                     ui.strong(RichText::new(&d.ip).color(DARK_GREEN));
                     ui.monospace(&d.mac);
-                    let open = eye_button(ui, &d.ip);
+                    let open = eye_button(ui, d);
                     ui.add(egui::Label::new(&d.model).truncate())
                         .on_hover_text(&d.model);
                     open
@@ -273,7 +274,7 @@ impl App {
                     ui.heading(RichText::new(&d.ip).color(DARK_GREEN));
                     ui.strong(&d.model);
                     ui.monospace(&d.mac);
-                    eye_button(ui, &d.ip)
+                    eye_button(ui, d)
                 })
                 .inner;
             if open {
@@ -436,7 +437,7 @@ impl App {
                             },
                         );
                         play = video::play_button(ui, d);
-                        info = eye_button(ui, &d.ip);
+                        info = eye_button(ui, d);
                     });
                     let area = ui.min_rect();
                     let area = egui::Rect::from_min_max(
@@ -457,17 +458,40 @@ impl App {
             }
         }
     }
+    fn scope_changed(&self) -> bool {
+        self.scanned
+            && (self.custom_range != self.scanned_range.is_some()
+                || self.current_range() != self.scanned_range)
+    }
+    fn last_scope(&self) -> String {
+        let range = match self.scanned_range {
+            Some((a, b)) => format!("{} – {}", Ipv4Addr::from(a), Ipv4Addr::from(b)),
+            None => "Rede local".into(),
+        };
+        let link = if self.activity.scan_link.is_empty() {
+            self.connection().label()
+        } else {
+            self.activity.scan_link.clone()
+        };
+        let when = self
+            .activity
+            .refreshed
+            .split_whitespace()
+            .last()
+            .unwrap_or("");
+        let title = if self.activity.partial_scan {
+            "Busca parcial"
+        } else {
+            "Última busca"
+        };
+        format!("{title} {when} · {range} · {link}")
+    }
     pub(super) fn discover_ui(&mut self, ui: &mut egui::Ui) {
         let width = ui.ctx().screen_rect().width();
         let ready = self.scanned || !self.devices.is_empty();
         if width < THREE {
             if ready && self.connection().usable() {
-                let scope = if self.custom_range {
-                    format!("Faixa IPv4  ·  {} – {}", self.range_start, self.range_end)
-                } else {
-                    format!("Rede local  ·  {}", self.connection().ip)
-                };
-                egui::CollapsingHeader::new(format!("Editar busca  ·  {scope}"))
+                egui::CollapsingHeader::new("Editar busca")
                     .id_salt("discovery-options")
                     .show(ui, |ui| self.filters_ui(ui));
             } else {
@@ -479,6 +503,19 @@ impl App {
             ui.spacing_mut().item_spacing.y = 4.;
         }
         if ready {
+            if self.scanned {
+                ui.add(
+                    egui::Label::new(RichText::new(self.last_scope()).color(SLATE).size(13.))
+                        .wrap(),
+                )
+                .on_hover_text(&self.activity.refreshed);
+                if self.scope_changed() {
+                    ui.colored_label(
+                        NEW_DEVICE,
+                        "Busca alterada. Pesquise novamente para atualizar a lista.",
+                    );
+                }
+            }
             let pending = self.list.status == device_list::StatusFilter::Pending;
             let rows = if pending {
                 Vec::new()
@@ -669,13 +706,6 @@ impl App {
             .iter()
             .filter(|&&i| self.devices[i].source == "Cache ARP")
             .count();
-        if ui.ctx().screen_rect().width() >= THREE {
-            if let Some((a, b)) = self.scanned_range {
-                ui.strong(format!("{} – {}", Ipv4Addr::from(a), Ipv4Addr::from(b)));
-            } else {
-                caption(ui, "Busca local");
-            }
-        }
         ui.horizontal_wrapped(|ui| {
             let mut key = |color: Color32, text: String| {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(12., 12.), egui::Sense::hover());
@@ -872,6 +902,31 @@ mod tests {
         assert!(bounds("10.0.0.2", "10.0.0.1").is_none());
     }
     #[test]
+    fn last_scope_is_not_the_draft() {
+        let mut a = App::with_bridge(Bridge {
+            tx: std::sync::mpsc::channel().0,
+            rx: std::sync::mpsc::channel().1,
+        });
+        a.scanned = true;
+        a.activity.scan_link = "Ethernet".into();
+        a.activity.refreshed = "2026-12-18 09:02:01".into();
+        assert!(!a.scope_changed());
+        a.custom_range = true;
+        assert!(a.scope_changed());
+        a.range_start = "192.0.2.1".into();
+        a.range_end = "192.0.2.32".into();
+        a.scanned_range = a.current_range();
+        assert!(!a.scope_changed());
+        let original = a.last_scope();
+        assert!(original.contains("192.0.2.32") && original.contains("09:02:01"));
+        a.range_end = "192.0.2.99".into();
+        assert!(a.scope_changed());
+        assert_eq!(original, a.last_scope());
+        a.custom_range = false;
+        assert!(a.scope_changed());
+        assert_eq!(original, a.last_scope());
+    }
+    #[test]
     fn conflict_visible_after_filter_and_details_blocked() {
         let (tx, jobs) = std::sync::mpsc::channel();
         let mut app = App::with_bridge(Bridge {
@@ -896,6 +951,9 @@ mod tests {
         assert_eq!(app.list.rows(&app.devices), [1]);
         app.show_info(1);
         assert!(app.details.is_none() && app.error);
+        assert_eq!(app.conflict_view.as_deref(), Some("10.0.0.10"));
+        assert!(jobs.try_recv().is_err());
+        app.conflict_view = None;
         app.select_device(1);
         app.request("panel");
         assert!(jobs.try_recv().is_err() && app.error);

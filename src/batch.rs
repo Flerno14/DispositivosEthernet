@@ -471,12 +471,13 @@ impl App {
         item.reason = note;
         item.note = note.into();
         let ip = &self.devices[item.index].ip;
-        self.activity.record_for(
+        self.activity.record_classified(
             "return_status",
             format!("Lote · {ip}"),
             note,
             &self.devices[item.index].mac,
             &item.serial,
+            !ok,
         );
         self.status = format!("{ip} · {note}");
         self.error = !ok;
@@ -615,6 +616,7 @@ impl App {
             }
             Ok(())
         });
+        let attention = result.is_err();
         let outcome = match result {
             Err(msg) => {
                 item.clear_login();
@@ -650,7 +652,7 @@ impl App {
             Ok(()) if b.operation == Operation::Reboot => "Reinício aceito",
             Ok(()) => "Hora confirmada",
         };
-        self.activity.record_for(
+        self.activity.record_classified(
             &reply.op,
             format!("Lote · {ip}"),
             outcome,
@@ -660,6 +662,7 @@ impl App {
             } else {
                 &item.serial
             },
+            attention,
         );
         if !review {
             if !b.stop {
