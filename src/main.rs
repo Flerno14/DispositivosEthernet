@@ -3,6 +3,7 @@ mod activity;
 mod batch;
 mod bridge;
 mod credentials;
+mod csv_dialog;
 mod device_list;
 mod favorites;
 mod inventory;
@@ -732,7 +733,7 @@ impl App {
             self.scan_start = Instant::now();
         }
         self.activity.begin(op, &req);
-        if self.bridge.tx.send(req).is_err() {
+        if op != "export_csv" && self.bridge.tx.send(req).is_err() {
             self.activity
                 .record(op, String::new(), "Falha de comunicação");
             if op == "apply" {
@@ -2360,7 +2361,20 @@ impl eframe::App for App {
             self.scan_control.stop();
         }
     }
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // Open on the UI thread, after the click and before rendering the next frame.
+        if self.busy == "export_csv" {
+            let result = csv_dialog::choose(frame, self.activity.exporting_batch)
+                .map(|file| json!({"file":file}))
+                .map_err(bridge::Failure::rejected);
+            if let Err(message) = self.receive(Reply {
+                op: "export_csv".into(),
+                result,
+            }) {
+                self.status = message;
+                self.error = true;
+            }
+        }
         while let Ok(reply) = self.bridge.rx.try_recv() {
             let details = reply.op == "details";
             if let Err(e) = self.receive(reply) {

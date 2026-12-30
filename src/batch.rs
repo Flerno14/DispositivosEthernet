@@ -1869,7 +1869,17 @@ mod tests {
         }
         a.batch = Default::default();
         a.export_batch();
-        assert_eq!(rx.try_recv().unwrap()["report"], true);
+        assert_eq!(a.busy, "export_csv");
+        assert!(a.activity.exporting_batch && rx.try_recv().is_err());
+        let path = std::env::temp_dir().join(format!("batch-{}-{}.csv",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        a.receive(Reply {
+            op: "export_csv".into(),
+            result: Ok(json!({"file":path})),
+        }).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(saved, a.activity.last_batch.as_ref().unwrap().0);
+        assert!(!a.activity.exporting_batch && a.busy.is_empty());
     }
     #[test]
     fn continue_after_timeout_never_resends_write() {

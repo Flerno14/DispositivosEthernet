@@ -1383,6 +1383,22 @@ mod tests {
         assert_eq!(app.activity.events[0].result, "Falha");
     }
     #[test]
+    fn export_stays_in_ui_and_cancel_releases_selection() {
+        let mut app = setup();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.bridge.tx = tx;
+        app.export_rows(&[0]);
+        assert!(rx.try_recv().is_err());
+        assert_eq!(app.busy, "export_csv");
+        assert_eq!(app.activity.export.as_ref().unwrap().1, 1);
+        app.receive(Reply {
+            op: "export_csv".into(),
+            result: Ok(json!({"file":null})),
+        }).unwrap();
+        assert!(app.busy.is_empty() && app.activity.export.is_none());
+        assert_eq!(app.status, "Exportação cancelada.");
+    }
+    #[test]
     fn filtered_csv_roundtrip() {
         let mut app = setup();
         app.devices.push(device(3, 15));

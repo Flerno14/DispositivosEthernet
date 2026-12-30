@@ -1,6 +1,9 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.13.0 • Windows
+Versão 6.13.1 • Windows
+
+Exportação CSV • 6.13.1
+A janela Salvar como abre sobre a janela principal para listas descobertas, inventário e relatórios de lote. Cancelar devolve o controle à aplicação sem salvar o arquivo.
 
 Eventos e reinício automático • 6.13.0
 • Abra Manutenção ou a ficha e escolha Eventos e reinício automático. Use a conta web. A consulta verifica MAC e série e apenas lê os registros e a programação.
