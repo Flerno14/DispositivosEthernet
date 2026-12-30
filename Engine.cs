@@ -20,7 +20,8 @@ internal sealed class Request {
         if(release.Length==0 || release.StartsWith("3.146.00IB001.0.R",StringComparison.OrdinalIgnoreCase))
             throw new Exception("Reinício bloqueado por precaução. VIP 9440 D Ultra IA FT com firmware 3.146.00IB001.0.R ou versão não confirmada. Houve perda de acesso após reinício. Consulte o suporte Intelbras.");
     }
-    public int backupPort;
+    public int backupPort, restartPort, rtspPort;
+    public bool sdkRestart, checkIdentity;
     public string[] conflicts, occupied;
     public string backupTransport, fileHash, reviewedModel, reviewedHardware, reviewedFirmware;
     internal void CheckDestination(){
@@ -81,7 +82,7 @@ public static class Engine {
         r.CheckTarget(endpoint.Host);
         if(r.op=="return_status"){
             if(endpoint.Host!=r.previous)throw new Exception("Endereço divergente na conferência de retorno.");
-            return new {ip=endpoint.Host,online=MacVerification.PanelResponds(link,new Uri(endpoint.GetLeftPart(UriPartial.Authority)+"/"))};
+            return CameraInit.ReturnStatus(r,link,endpoint);
         }
         if(r.op=="apply")r.CheckDestination();
         if (String.IsNullOrWhiteSpace(r.user)) throw new Exception("Informe o usuário do equipamento.");
@@ -91,6 +92,7 @@ public static class Engine {
             WebCamera.Video(link.IP,endpoint,new NetworkCredential(r.user,r.password),r.channel,r.stream);
             return new {};
         }
+        if(r.sdkRestart)return CameraInit.Restart(r,endpoint);
         if(r.rpcRestart)return RpcRestart.Execute(r,link.IP,endpoint);
         if(r.op=="backup_review" || r.op=="camera_backup") return CameraBackup.Export(r,link.IP,endpoint);
         if(r.op=="reconcile"){

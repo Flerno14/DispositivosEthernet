@@ -1,11 +1,12 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.11.2 • Windows
+Versão 6.11.3 • Windows
 
 Reinício de câmera
-• Painel web (JSON-RPC) é o padrão de reinício individual e em lote. A revisão autentica uma sessão e confere a identidade. Após confirmação, uma nova sessão confere a série, solicita a instância MagicBox e envia um único pedido de reinício. Não há troca automática de protocolo ou repetição em caso de erro.
-• Na VIP 9440 D Ultra IA FT, o reinício por CGI permanece bloqueado. O ONVIF mantém a restrição da versão 6.11.1. O JSON-RPC foi testado em simulador. A causa da instabilidade na câmera física continua desconhecida. Use uma janela de manutenção com acesso local à alimentação. Prefira HTTPS com certificado válido.
-• A operação individual acompanha a queda e o retorno do painel por até três minutos. Encerrar a espera não cancela o reinício. A disponibilidade do painel não garante vídeo ou gravação.
+• O padrão individual e em lote é SDK Intelbras/Dahua. A revisão verifica a câmera pelo IP e MAC, descobre a porta e confirma a série no login. Após confirmação, a identidade e a porta são verificadas novamente antes de um único CLIENT_RebootDev.
+• JSON-RPC, CGI e ONVIF continuam como escolhas manuais. Sem repetição automática ou troca de método em caso de erro. Na VIP 9440 D Ultra IA FT o CGI continua bloqueado. ONVIF mantém a restrição anterior. O próprio IP Utility também apresentou falha de inicialização neste modelo. Planeje interrupção do vídeo e acesso local à alimentação.
+• Acompanhamento de até 10 minutos. Após uma queda do painel, aguarda 3 minutos de respostas do painel, RTSP (554 por padrão) e porta TCP do SDK, com verificação do MAC e da série pelo SDK no início e no fim da janela. Se algum serviço estiver desativado ou bloqueado, o retorno pode ficar sem confirmação. Quedas repetidas são um indício, sem diagnóstico definitivo. Não comprova reprodução ou gravação.
+• Encerrar a espera não desfaz a operação. No lote, a espera é ativada por padrão. Não repita pedidos sem confirmação.
 
 Piloto de backup da configuração da câmera
 • Selecione a câmera em Manutenção → Criar backup da câmera. Este recurso é independente do backup do inventário e não altera a configuração da câmera.
@@ -118,13 +119,13 @@ O MAC identifica o cadastro mesmo após uma mudança de IP. Uma série divergent
 O arquivo %LOCALAPPDATA%\DispositivosEthernet\inventario.json contém dados de identificação e organização sem senhas. O armazenamento é local, em texto simples, por perfil do Windows. Proteja o arquivo e os relatórios. Em caso de alterações concorrentes, exporte os dados antes de fechar e reabrir.
 
 Versão 5.3.0
-Em Central, marque equipamentos, revise a identidade e aprove cada câmera separadamente. Na confirmação de reinício, a espera pelo retorno do painel começa habilitada. Escolha 2, 3 ou 5 minutos por câmera. Desativar essa espera permite que várias câmeras reiniciem ao mesmo tempo.
-Depois do aceite, o aplicativo consulta o painel sem credenciais e aguarda uma interrupção seguida de duas respostas consecutivas. Uma resposta do painel não confirma o vídeo nem prova que o dispositivo reiniciou. Se o painel não cair ou não retornar no prazo, a fila pausa. Confira a imagem e o aparelho antes de continuar. Verificar retorno novamente repete apenas a consulta. Continuar com as próximas aprovadas mantém o resultado anterior sem confirmação. Cancelar restantes não desfaz comandos enviados.
+Em Central, marque equipamentos, revise a identidade e aprove cada câmera separadamente. Na confirmação de reinício, a espera pelo retorno do painel começa habilitada. Na versão 6.11.3, a espera é de até 10 minutos por câmera. Desativar essa espera permite que várias câmeras reiniciem ao mesmo tempo.
+Depois do aceite, o aplicativo consulta o painel sem credenciais e aguarda uma interrupção seguida da validação dos serviços e da identidade por 3 minutos. Uma resposta do painel não confirma o vídeo nem prova que o dispositivo reiniciou. Se o painel não cair ou não retornar no prazo, a fila pausa. Confira a imagem e o aparelho antes de continuar. Verificar retorno novamente repete apenas a consulta. Continuar com as próximas aprovadas mantém o resultado anterior sem confirmação. Cancelar restantes não desfaz comandos enviados.
 Na sincronização de hora, a opção de pausa em falhas permite revisar os resultados antes de prosseguir. Se o processo de rede parar de responder, o aplicativo encerra a espera após o limite da operação e inicia outro componente no próximo pedido. Não há reenvio automático da alteração.
 Ao terminar, exporte o relatório CSV na Central ou em Histórico. O último relatório fica em memória durante a sessão até outro lote terminar ou até limpar o histórico. O CSV inclui horário local, operação, identificação, protocolo, resultado e observação de cada item. Para guardar o documento, exporte antes de fechar.
 
 Versão 5.2.0
-Em Manutenção, abra Sincronizar hora ou Reiniciar câmera. O painel web (CGI) é o padrão. Escolha ONVIF manualmente se necessário. Na Central, selecione o protocolo durante a revisão de cada câmera. Ao mudar de protocolo, informe a conta correspondente. Ações exigem conferência de série. O suporte depende do modelo, do firmware e das permissões.
+Em Manutenção, Sincronizar hora usa o painel web (CGI) como padrão. Reiniciar câmera usa o SDK Intelbras/Dahua na versão 6.11.3. Escolha ONVIF manualmente se necessário. Na Central, selecione o protocolo durante a revisão de cada câmera. Ao mudar de protocolo, informe a conta correspondente. Ações exigem conferência de série. O suporte depende do modelo, do firmware e das permissões.
 Em Manutenção > Gerenciar NTP, informe o acesso web e clique em Consultar NTP. Confira o servidor, a porta, o intervalo em minutos e a ativação. Revise os valores propostos e confirme. O aplicativo verifica se a configuração ainda corresponde à consulta antes de gravar e relê os valores depois. A confirmação da configuração não comprova o sincronismo com o servidor.
 A hora manual via CGI usa a hora local do PC. Confira o fuso. Com NTP ativo, desative-o explicitamente em Gerenciar NTP antes do ajuste. Via ONVIF, a mudança individual para o modo manual requer autorização explícita se o NTP estiver ativo. O lote não desativa NTP.
 Após uma troca de IP, o aplicativo localiza o MAC e relê pelo protocolo original o IP, a máscara, o gateway e o modo DHCP. Em DHCP, a máscara e o gateway são os observados. Se a leitura estiver incompleta ou divergente, use Configuração > Verificar rede novamente. Digite o acesso da câmera original. Uma nova verificação não reenvia a alteração do IP. Pelo ONVIF, ela pode concluir a alteração de gateway já autorizada.

@@ -492,7 +492,9 @@ impl App {
                 && self.maintenance.view().0 == 4
                 && matches!(op, "maintenance_identity" | "reboot")
             {
-                req["rpcRestart"] = json!(!self.maintenance.legacy_cgi);
+                req["rpcRestart"] = json!(self.maintenance.rpc);
+                req["sdkRestart"] = json!(!self.maintenance.rpc && !self.maintenance.legacy_cgi);
+                req["restartPort"] = json!(self.maintenance.restart_port);
             }
             if op == "maintenance_identity" && self.maintenance.view().0 == 4 {
                 req["rebootReview"] = json!(true);
@@ -1229,6 +1231,12 @@ impl App {
                                 old["serial"].as_str().unwrap_or("")
                             );
                             return Ok(());
+                        }
+                        if op == "maintenance_identity" && self.maintenance.view().0 == 4 {
+                            self.maintenance.restart_port = data["port"]
+                                .as_u64()
+                                .and_then(|n| u16::try_from(n).ok())
+                                .unwrap_or_default();
                         }
                         if op == "maintenance_identity" && self.maintenance.needs_file() {
                             if !review::valid_file(&data) {

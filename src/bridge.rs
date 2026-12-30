@@ -142,7 +142,7 @@ struct Engine {
 }
 fn deadline(op: &str) -> Duration {
     Duration::from_secs(match op {
-        "return_status" => 10,
+        "return_status" => 22,
         "links" => 20,
         "scan" => 300,
         "camera_backup" => 120,
@@ -260,7 +260,9 @@ fn structured_phase_only() {
     );
 }
 fn needs_sdk(r: &Value) -> bool {
-    (r["op"] == "camera_backup" && r["sdkBackup"] == true)
+    r["sdkRestart"] == true
+        || r["op"] == "return_status"
+        || (r["op"] == "camera_backup" && r["sdkBackup"] == true)
         || r["op"] == "compatibility"
         || r["op"] == "initialize"
         || r["op"] == "scan"
@@ -328,6 +330,11 @@ fn stopping_while_waiting_does_not_need_a_network_reply() {
 }
 #[test]
 fn sdk_routes() {
+    assert!(needs_sdk(&json!({"op":"return_status"})));
+    for op in ["reboot", "maintenance_identity"] {
+        assert!(needs_sdk(&json!({"op":op,"sdkRestart":true})));
+        assert!(!needs_sdk(&json!({"op":op,"rpcRestart":true})));
+    }
     use serde_json::json;
     assert!(needs_sdk(&json!({"op":"initialize"})));
     assert!(needs_sdk(&json!({"op":"camera_backup","sdkBackup":true})));

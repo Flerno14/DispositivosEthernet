@@ -43,7 +43,32 @@ internal static class Regression {
         var split=Net.FinishDiscovery(new DiscoveryResult(),new[]{ParseReply("MAC","020000000002")},conflict,()=>new Device[0]);
         Check(split.Devices.Count==2 && split.Devices.All(d=>d.Info.ContainsKey("conflict"))&&split.Devices.All(d=>!d.Info["origins"].Contains("+")),"no identity merge on conflict");
     }
+    static void RestartSafety(){
+        const string mac="02-00-00-00-00-01";
+        var d=Sample(mac,"SDK"); d.Info["serial"]="MOCK";
+        var r=new Request{op="reboot",previous=d.IP,mac=mac,serial="MOCK"};
+        Check(CameraInit.SameCamera(d,r),"confirmed MAC and serial");
+        d.MAC="02-00-00-00-00-02";
+        Check(!CameraInit.SameCamera(d,r),"wrong MAC");
+        d.MAC=mac;d.Info["serial"]="OTHER";
+        Check(!CameraInit.SameCamera(d,r),"wrong serial");
+        int calls=0;
+        Func<bool> ok=()=>{calls++;return true;};
+        bool rejected=false;
+        try{CameraInit.SendRestart(r,"OTHER",ok,()=>0);}catch(Exception){rejected=true;}
+        Check(rejected && calls==0 && r.phase=="before_send","mismatch prevents reboot");
+        CameraInit.SendRestart(r,"MOCK",ok,()=>0);
+        Check(calls==1 && r.phase=="readback","single SDK request");
+        try{CameraInit.SendRestart(r,"MOCK",ok,()=>0);}catch(Exception){}
+        Check(calls==1,"no replay");
+        r=new Request{op="reboot",serial="MOCK"};
+        try{CameraInit.SendRestart(r,"MOCK",()=>{calls++;return false;},()=>1);}catch(Exception){}
+        Check(calls==2 && r.phase=="sending","uncertain SDK result");
+        try{CameraInit.SendRestart(r,"MOCK",ok,()=>0);}catch(Exception){}
+        Check(calls==2,"no retry after error");
+    }
     public static void Main(){
+        RestartSafety();
         LocalDiscovery();
         string temporary=Path.GetTempFileName();
         try{

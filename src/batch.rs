@@ -82,6 +82,8 @@ struct Item {
     timeline: reports::Timeline,
     onvif: bool,
     legacy_cgi: bool,
+    rpc: bool,
+    restart_port: u16,
     index: usize,
     status: Status,
     serial: String,
@@ -106,8 +108,7 @@ struct ReturnCheck {
     index: usize,
     since: Instant,
     next: Instant,
-    offline: bool,
-    consecutive: u8,
+    recovery: restart::Recovery,
 }
 #[derive(Default)]
 pub(super) struct Batch {
@@ -122,7 +123,7 @@ pub(super) struct Batch {
     stop: bool,
     discard: bool,
     skip_wait: bool,
-    wait_extra: u64,
+
     checking: Option<ReturnCheck>,
     paused_at: Option<usize>,
     saw_offline: bool,
@@ -216,6 +217,7 @@ impl Batch {
                     restart::protocol(
                         item.onvif,
                         self.operation != Operation::Reboot || item.legacy_cgi,
+                        item.rpc,
                     ),
                     item.status.label(),
                     if item.evidence.is_empty() {
@@ -263,8 +265,7 @@ impl Batch {
             index,
             since: now,
             next: now,
-            offline,
-            consecutive: 0,
+            recovery: restart::Recovery::resumed(offline),
         });
     }
     fn advance(&mut self) {
@@ -361,7 +362,7 @@ impl App {
             return Err("Endereço incompatível com o protocolo selecionado.".into());
         }
         let req = json!({"op":op,"mode":if item.onvif{"onvif"}else{"web"},"adapter":link.id,"local":link.ip,"url":url,"previous":d.ip,"mac":d.mac,"serial":serial,
-        "rpcRestart":b.operation==Operation::Reboot && !item.onvif && !item.legacy_cgi,"rebootReview":review && b.operation==Operation::Reboot,"user":item.user.trim(),"password":item.password,"conflicts":self.devices.iter().filter(|d|d.blocked()).map(|d|&d.ip).collect::<Vec<_>>()});
+        "sdkRestart":b.operation==Operation::Reboot && !item.onvif && !item.legacy_cgi && !item.rpc,"restartPort":item.restart_port,"rpcRestart":b.operation==Operation::Reboot && item.rpc && !item.onvif && !item.legacy_cgi,"rebootReview":review && b.operation==Operation::Reboot,"user":item.user.trim(),"password":item.password,"conflicts":self.devices.iter().filter(|d|d.blocked()).map(|d|&d.ip).collect::<Vec<_>>()});
         if !review {
             item.trace("Execução autorizada · preparando envio");
             item.status = Status::Sent;
@@ -485,7 +486,7 @@ impl App {
             self.end_monitor(false, "Espera encerrada pelo usuário.");
             return;
         }
-        if check.since.elapsed() >= Duration::from_secs(120 + self.batch.wait_extra) {
+        if check.since.elapsed() >= Duration::from_secs(restart::LIMIT) {
             self.end_monitor(false, "Retorno do painel não confirmado no prazo.");
             return;
         }
@@ -493,12 +494,10 @@ impl App {
             return;
         }
         let d = &self.devices[self.batch.items[n].index];
-        let url = if valid_url(d, &d.web) {
-            &d.web
-        } else {
-            &d.onvif
-        };
-        let req = json!({"op":"return_status","mode":"web","url":url,"previous":d.ip,"adapter":self.batch.link.id,"local":self.batch.link.ip});
+        let item = &self.batch.items[n];
+        let mut req = check.recovery.request(d, &item.serial, item.restart_port);
+        req["adapter"] = json!(self.batch.link.id);
+        req["local"] = json!(self.batch.link.ip);
         if self.bridge.tx.send(req).is_err() {
             self.end_monitor(false, "Componente indisponível.");
             return;
@@ -516,21 +515,26 @@ impl App {
         item.when = activity::now();
         item.trace(note);
         item.reason = note;
-        item.note = note.into();
+        item.note = format!("{note} · {}", check.recovery.summary());
+        item.evidence = item.note.clone();
         let ip = &self.devices[item.index].ip;
         self.activity.record_classified(
             "return_status",
             format!("Lote · {ip}"),
-            note,
+            &format!(
+                "{} · {}",
+                restart::protocol(item.onvif, item.legacy_cgi, item.rpc),
+                item.note
+            ),
             &self.devices[item.index].mac,
             &item.serial,
-            !ok,
+            !ok || check.recovery.repeated(),
         );
         self.status = format!("{ip} · {note}");
         self.error = !ok;
         if !ok && !b.stop {
             b.stage = Stage::Paused;
-            b.saw_offline = check.offline;
+            b.saw_offline = check.recovery.offline;
             b.paused_at = Some(check.index);
             if let Err(e) = b.checkpoint(&self.devices, &mut self.activity.archive, false) {
                 self.status = e;
@@ -543,43 +547,39 @@ impl App {
     fn return_reply(&mut self, reply: Reply) {
         let check = self.batch.checking.as_mut().unwrap();
         let ip = &self.devices[self.batch.items[check.index].index].ip;
-        let online = reply
-            .result
-            .ok()
-            .filter(|data| reply.op == "return_status" && data["ip"] == *ip)
-            .and_then(|v| v["online"].as_bool());
-        match online {
-            None => {
-                self.end_monitor(
-                    false,
-                    "Consulta interrompida. Verifique a interface e o painel.",
-                );
-                return;
-            }
-            Some(false) => {
-                if !check.offline {
-                    self.batch.items[check.index].trace("Painel ficou indisponível");
-                }
-                check.offline = true;
-                check.consecutive = 0;
-            }
-            Some(true) if check.offline => check.consecutive += 1,
-            _ => {}
-        }
-        if check.consecutive >= 2 {
-            self.end_monitor(true, "Painel voltou a responder após indisponibilidade.");
+        if check.since.elapsed().as_secs() >= restart::LIMIT {
+            self.end_monitor(false, "Retorno não confirmado em 10 min.");
             return;
         }
-        check.next = Instant::now() + Duration::from_secs(3);
-        self.status = format!(
-            "{ip} · {} · {} s",
-            if check.offline {
-                "Aguardando retorno do painel"
-            } else {
-                "Aguardando interrupção do painel"
-            },
-            check.since.elapsed().as_secs()
-        );
+        let Some(data) = reply
+            .result
+            .ok()
+            .filter(|v| reply.op == "return_status" && v["ip"] == *ip)
+        else {
+            self.end_monitor(false, "Consulta interrompida. Confira a interface.");
+            return;
+        };
+        let repeated = check.recovery.repeated();
+        let result = check.recovery.observe(&data, Instant::now());
+        if !repeated && check.recovery.repeated() {
+            self.batch.items[check.index]
+                .trace("Quedas repetidas. Possível reinicialização anormal");
+        }
+        match result {
+            Err(e) => self.end_monitor(false, e),
+            Ok(true) => self.end_monitor(
+                true,
+                "Identidade e serviços confirmados após 3 min de estabilidade.",
+            ),
+            Ok(false) => {
+                check.next = Instant::now() + Duration::from_secs(4);
+                self.status = format!(
+                    "{ip} · {} · {} s",
+                    check.recovery.summary(),
+                    check.since.elapsed().as_secs()
+                );
+            }
+        }
     }
     fn resume_remaining(&mut self, stop: bool) {
         if self.batch.stage != Stage::Paused {
@@ -643,6 +643,7 @@ impl App {
                     return Err("NTP ativo ou modo desconhecido. Revise o relógio em Manutenção ou ignore esta câmera.".into());
                 }
                 item.serial = serial.to_owned();
+item.restart_port=data["port"].as_u64().and_then(|p|u16::try_from(p).ok()).unwrap_or_default();
                 item.identity = format!(
                     "{} · Série {} · Firmware {}\n{}",
                     data["model"].as_str().unwrap_or("Modelo não informado"),
@@ -650,6 +651,7 @@ impl App {
                     data["firmware"].as_str().unwrap_or("—"),
                     data["clock"].as_str().unwrap_or("")
                 );
+                if b.operation==Operation::Reboot && item.restart_port>0 {item.identity.push_str(&format!(" · Porta SDK {}",item.restart_port));}
                 item.status = Status::Checked;
                 item.note.clear();
             } else {
@@ -712,7 +714,14 @@ impl App {
         self.activity.record_classified(
             &reply.op,
             format!("Lote · {ip}"),
-            outcome,
+            &format!(
+                "{} · {outcome}",
+                restart::protocol(
+                    item.onvif,
+                    b.operation != Operation::Reboot || item.legacy_cgi,
+                    item.rpc
+                )
+            ),
             &d.mac,
             if item.serial.is_empty() {
                 d.detail("serial")
@@ -1142,11 +1151,11 @@ impl App {
                     ui.monospace(&d.mac);
                 });
                 if item.status == Status::Waiting && b.operation == Operation::Reboot {
-                    let choice = restart::select(ui, d, item.onvif, item.legacy_cgi);
-                    if choice != (item.onvif, item.legacy_cgi) {
+                    let choice = restart::select(ui, d, item.onvif, item.legacy_cgi, item.rpc);
+                    if choice != (item.onvif, item.legacy_cgi, item.rpc) {
                         item.clear_login();
                         item.note.clear();
-                        (item.onvif, item.legacy_cgi) = choice;
+                        (item.onvif, item.legacy_cgi, item.rpc) = choice;
                     }
                     caption(ui, if item.onvif { &d.onvif } else { &d.web });
                 } else if item.status == Status::Waiting {
@@ -1169,6 +1178,7 @@ impl App {
                         restart::protocol(
                             item.onvif,
                             b.operation != Operation::Reboot || item.legacy_cgi,
+                            item.rpc,
                         ),
                     );
                     ui.label(&item.identity);
@@ -1248,13 +1258,7 @@ impl App {
                     );
                     b.skip_wait = !wait;
                     if wait {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label("Limite por câmera");
-                            for (extra, label) in [(0, "2 min"), (60, "3 min"), (180, "5 min")] {
-                                ui.selectable_value(&mut b.wait_extra, extra, label);
-                            }
-                        });
-                        caption(ui,"A fila pausa se o painel não voltar a responder duas vezes após a interrupção. Confira o vídeo separadamente.");
+                        caption(ui,"Até 10 min por câmera. A fila aguarda 3 min de estabilidade, MAC, série, painel, porta SDK e RTSP.");
                     } else {
                         ui.colored_label(NEW_DEVICE,"A fila avançará assim que o pedido for aceito. Várias câmeras podem ficar indisponíveis juntas.");
                     }
@@ -1308,7 +1312,7 @@ impl App {
                     }
                 });
                 if let Some(check) = &b.checking {
-                    let seconds = 120 + b.wait_extra;
+                    let seconds = restart::LIMIT;
                     ui.label(format!(
                         "Verificando {} · {} s restantes",
                         self.devices[b.items[check.index].index].ip,
@@ -1420,6 +1424,7 @@ impl App {
                             restart::protocol(
                                 item.onvif,
                                 b.operation != Operation::Reboot || item.legacy_cgi,
+                                item.rpc,
                             ),
                         );
                         caption(ui, &format!("Série {}", item.serial));
@@ -1684,7 +1689,7 @@ mod tests {
         render(&mut app);
     }
     #[test]
-    fn reboot_waits_for_interruption_and_two_responses() {
+    fn reboot_waits_for_interruption_and_stability() {
         let (mut a, rx) = running_reboot();
         for online in [true, true, false, true, false, true] {
             probe(&mut a, &rx, online);
@@ -1693,7 +1698,7 @@ mod tests {
         probe(&mut a, &rx, true);
         let second = rx.try_recv().unwrap();
         assert_eq!(second["op"], "reboot");
-        assert_eq!(second["rpcRestart"], true);
+        assert_eq!(second["sdkRestart"], true);
         assert_eq!(second["serial"], "b");
         assert_eq!(a.batch.count(Status::Done), 1);
     }
@@ -1715,14 +1720,18 @@ mod tests {
         (a, rx)
     }
     fn probe(a: &mut App, rx: &Receiver<Value>, online: bool) {
-        a.batch.checking.as_mut().unwrap().next = Instant::now();
+        let check = a.batch.checking.as_mut().unwrap();
+        check.next = Instant::now();
+        if check.recovery.stable.is_some() {
+            check.recovery.stable = Some(Instant::now() - Duration::from_secs(181));
+        }
         a.poll_return();
         let cmd = rx.try_recv().unwrap();
         assert_eq!(cmd["op"], "return_status");
         assert!(cmd.get("password").is_none() && cmd.get("user").is_none());
         a.receive(Reply {
             op: "return_status".into(),
-            result: Ok(json!({"ip":cmd["previous"],"online":online})),
+            result: Ok(json!({"ip":cmd["previous"],"online":online,"identity":online,"sdk":online,"rtsp":online})),
         })
         .unwrap();
     }
@@ -1730,7 +1739,8 @@ mod tests {
     fn resume_monitor_only_and_export_without_secrets() {
         let (mut a, rx) = running_reboot();
         probe(&mut a, &rx, false);
-        a.batch.checking.as_mut().unwrap().since = Instant::now() - Duration::from_secs(121);
+        a.batch.checking.as_mut().unwrap().since =
+            Instant::now() - Duration::from_secs(restart::LIMIT + 1);
         a.poll_return();
         assert!(a.batch.stage == Stage::Paused && rx.try_recv().is_err());
         render(&mut a);
@@ -1765,7 +1775,8 @@ mod tests {
     #[test]
     fn continue_after_timeout_never_resends_write() {
         let (mut a, rx) = running_reboot();
-        a.batch.checking.as_mut().unwrap().since = Instant::now() - Duration::from_secs(121);
+        a.batch.checking.as_mut().unwrap().since =
+            Instant::now() - Duration::from_secs(restart::LIMIT + 1);
         a.poll_return();
         a.resume_remaining(false);
         assert_eq!(rx.try_recv().unwrap()["serial"], "b");

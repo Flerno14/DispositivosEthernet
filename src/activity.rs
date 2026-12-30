@@ -105,7 +105,7 @@ fn action(op: &str) -> Option<&'static str> {
         "firmware" => "Envio de firmware",
         "sync_clock" => "Sincronismo da hora",
         "reboot" => "Reinício",
-        "return_status" => "Retorno do painel",
+        "return_status" => "Retorno da câmera",
         "clock_review" => "Consulta do relógio",
         "maintenance_identity" => "Identificação da câmera",
         "panel" => "Abertura do painel",
@@ -576,6 +576,7 @@ impl App {
         };
         let key = favorites::normalized_mac(&mac).unwrap_or_default();
         let mut serial = self.inventory.known_serial(&key).to_owned();
+        let method = self.maintenance.restart_method();
         let unconfirmed = op == "reboot" && reply.result.as_ref().is_err_and(|e| !e.before_send);
         let result = self.accept_reply(reply);
         if serial.is_empty() {
@@ -615,6 +616,11 @@ impl App {
                     .unwrap_or_default(),
                 _ => "Concluída".into(),
             }
+        };
+        let outcome = if op == "reboot" {
+            format!("{method} · {outcome}")
+        } else {
+            outcome
         };
         if op == "export_csv" {
             self.activity.export = None;

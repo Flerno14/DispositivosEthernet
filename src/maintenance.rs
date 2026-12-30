@@ -20,6 +20,8 @@ pub(super) struct Form {
     pub(super) serial: String,
     onvif: bool,
     pub(super) legacy_cgi: bool,
+    pub(super) rpc: bool,
+    pub(super) restart_port: u16,
     pub(super) ntp_active: bool,
     pub(super) disable_ntp: bool,
     pub(super) original: Value,
@@ -31,6 +33,9 @@ pub(super) struct Form {
 }
 
 impl Form {
+    pub(super) fn restart_method(&self) -> &'static str {
+        restart::protocol(self.onvif, self.legacy_cgi, self.rpc)
+    }
     pub(super) fn view(&self) -> (usize, bool, bool) {
         (self.action, self.picked, self.review)
     }
@@ -251,7 +256,7 @@ fn operation_menu(ui: &mut egui::Ui, init: &str) -> Option<usize> {
                     0 if !ready => format!("{name} · SDK"),
                     1 | 2 => format!("{name} · ONVIF"),
                     3 => format!("{name} · CGI ou ONVIF"),
-                    4 => format!("{name} · JSON-RPC, CGI ou ONVIF"),
+                    4 => format!("{name} · SDK, JSON-RPC, CGI ou ONVIF"),
                     5 => format!("{name} · CGI"),
                     _ => name.to_string(),
                 };
@@ -316,7 +321,7 @@ mod tests {
         assert!(!form.ready_for_review(&d));
     }
     #[test]
-    fn rpc_restart_is_default_and_never_selected_for_cgi_or_onvif() {
+    fn sdk_restart_is_default_and_never_selected_for_cgi_or_onvif() {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut a = App::with_bridge(Bridge {
             tx,
@@ -324,26 +329,39 @@ mod tests {
         });
         a.devices=serde_json::from_value(json!([{"ip":"192.0.2.3","mac":"02-00-00-00-00-03","source":"SDK","onvif":"http://192.0.2.3/onvif","web":"http://192.0.2.3","info":{"serial":"S"},"model":"M","outside":false}])).unwrap();
         a.select_device(0);
-        for (onvif, legacy) in [(false, false), (false, true), (true, false)] {
+        for (onvif, legacy, rpc) in [
+            (false, false, false),
+            (false, false, true),
+            (false, true, false),
+            (true, false, false),
+        ] {
             a.maintenance = Form::selected(4);
             a.maintenance.onvif = onvif;
             a.maintenance.legacy_cgi = legacy;
+            a.maintenance.rpc = rpc;
             a.maintenance.user = "tester".into();
             a.maintenance.password = "mock".into();
             a.request("maintenance_identity");
             let r = rx.try_recv().unwrap();
-            assert_eq!(r["rpcRestart"] == true, !onvif && !legacy);
+            assert_eq!(r["sdkRestart"] == true, !onvif && !legacy && !rpc);
             assert_eq!(r["rebootReview"], true);
+            assert_eq!(r["rpcRestart"] == true, rpc);
             a.receive(Reply {
                 op: "maintenance_identity".into(),
-                result: Ok(json!({"ip":"192.0.2.3","model":"M","serial":"S","firmware":"F"})),
+                result: Ok(
+                    json!({"ip":"192.0.2.3","model":"M","serial":"S","firmware":"F","port":37077}),
+                ),
             })
             .unwrap();
             assert!(a.maintenance.review);
             a.request("reboot");
             let request = rx.try_recv().unwrap();
             assert_eq!(request["serial"], "S");
-            assert_eq!(request["rpcRestart"] == true, !onvif && !legacy);
+            assert_eq!(request["rpcRestart"] == true, rpc);
+            if !onvif {
+                assert_eq!(request["restartPort"], 37077);
+            }
+            assert_eq!(request["sdkRestart"] == true, !onvif && !legacy && !rpc);
             assert!(rx.try_recv().is_err());
             a.busy.clear();
         }
@@ -804,8 +822,14 @@ impl App {
             if action == 4 {
                 ui.strong(format!(
                     "Reinício via {}",
-                    restart::protocol(self.maintenance.onvif, self.maintenance.legacy_cgi)
+                    self.maintenance.restart_method()
                 ));
+                if self.maintenance.restart_port > 0 {
+                    ui.label(format!(
+                        "MAC {} · Porta SDK {}",
+                        d.mac, self.maintenance.restart_port
+                    ));
+                }
             }
             ui.label(match action {
                 0=>"A conta admin será criada com a senha informada.",
@@ -815,7 +839,7 @@ impl App {
                 3=>"A câmera passará ao modo manual e usará o horário UTC do PC.",
                 6 if self.maintenance.web()=>"Identidade confirmada pelo painel. A exportação e a permissão serão verificadas ao criar a cópia protegida.",
                 6=>"A câmera informou um endereço de exportação. A permissão de download será verificada ao criar a cópia. O arquivo .debackup será protegido pela conta atual do Windows.",
-                4=>"O vídeo e a conexão ficarão temporariamente indisponíveis durante o reinício.",
+                4=>"Interrompe o vídeo. Um único pedido, até 10 min de acompanhamento e 3 min de estabilidade após o retorno.",
                 _=>"Confira o modelo e a revisão de hardware. Mantenha a alimentação até o fim da atualização.",
             });
             if action == 6 {
@@ -919,12 +943,14 @@ impl App {
             });
         } else {
             if action == 4 {
-                let (onvif, legacy_cgi) = restart::select(ui, d, form.onvif, form.legacy_cgi);
-                if (onvif, legacy_cgi) != (form.onvif, form.legacy_cgi) {
+                let (onvif, legacy_cgi, rpc) =
+                    restart::select(ui, d, form.onvif, form.legacy_cgi, form.rpc);
+                if (onvif, legacy_cgi, rpc) != (form.onvif, form.legacy_cgi, form.rpc) {
                     *form = Form {
                         action,
                         onvif,
                         legacy_cgi,
+                        rpc,
                         ..Default::default()
                     };
                 }
@@ -942,7 +968,9 @@ impl App {
             let web = form.web();
             caption(
                 ui,
-                if compact && web {
+                if action == 4 && web && !form.rpc && !form.legacy_cgi {
+                    "O SDK confirma a porta antes do envio."
+                } else if compact && web {
                     "Use uma conta web com permissão de manutenção."
                 } else if web {
                     "Use a conta do painel web com permissão de manutenção. A disponibilidade depende do modelo e firmware."

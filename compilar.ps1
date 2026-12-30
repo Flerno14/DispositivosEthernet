@@ -14,6 +14,7 @@ if ($Certificado) {
         Select-Object -First 1
     if (!$signer) { throw 'Certificado de assinatura de código indisponível.' }
 }
+$savedPath=$env:PATH
 Push-Location $PSScriptRoot
 try {
     $metadata = cargo metadata --format-version 1 --no-deps --locked
@@ -48,6 +49,9 @@ try {
     $abi = if ((rustc -vV | Select-String 'host:.*-msvc')) { 'msvc' } else { 'gnu' }
     foreach ($arch in @('x64','x86')) {
         if ($Arquitetura -ne 'ambas' -and $Arquitetura -ne $arch) {continue}
+        $env:PATH=$savedPath
+        $mingw=Join-Path $PSScriptRoot '../rustbuild/build-i686/mingw32/bin'
+        if($arch -eq 'x86' -and $abi -eq 'gnu' -and (Test-Path "$mingw/i686-w64-mingw32-gcc.exe")){$env:PATH="$mingw;$savedPath"}
         Compress-Decoder $arch
         $cpu = if ($arch -eq 'x64') {'x86_64'} else {'i686'}
         $target = "$cpu-pc-windows-$abi"
@@ -64,6 +68,7 @@ try {
     Compress-Archive -Path src,tests,*.cs,Cargo.toml,Cargo.lock,compilar.ps1,versao.ps1,Preparar-RTSP.ps1,Obter-FFmpeg-x86.ps1,Preparar-NetSDK64.ps1,FFmpeg-x86-LICENSE.txt,build.rs,LEIA-ME.txt -DestinationPath (Join-Path $package.FullName "Codigo-fonte-$version.zip") -Force
     Copy-Item -LiteralPath LEIA-ME.txt -Destination $package.FullName
 } finally {
+    $env:PATH=$savedPath
     Pop-Location
 }
 
