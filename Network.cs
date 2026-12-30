@@ -78,6 +78,9 @@ public class DiscoveryResult {
  static Device Combine(IEnumerable<Device> records){
   var ordered=records.OrderBy(d=>d.Source=="Cache ARP"?3:d.Source=="Resposta ICMP"?2:d.Source=="ONVIF"?1:0).ToList();
   var result=ordered[0];
+  // Keep display provenance separate from the primary source used for safety checks.
+  result.Info["origins"]=String.Join(" + ",ordered.Select(d=>d.Source).Distinct());
+  result.Info["mac_origins"]=String.Join(" + ",ordered.Where(d=>MacVerification.Normalize(d.MAC)!="").Select(d=>d.Source).Distinct());
   result.MAC=ordered.Select(d=>MacVerification.Normalize(d.MAC)).FirstOrDefault(m=>m!="")??"";
   foreach(var other in ordered.Skip(1)){
    if(other.Source=="ONVIF")result.URL=other.URL;
@@ -140,9 +143,54 @@ public static class Net {
   }
   return found.Values.ToList();
  }
- public static DiscoveryResult Discover(IPAddress local){
-  Func<List<Device>>[] providers={() => DiscoverOnvif(local),() => VendorDiscovery.Discover(local),() => ReadArp(local)};
-  string[] names={"ONVIF","Descoberta do fabricante","Cache ARP"};
+ internal static DiscoveryResult SearchSdk(Cable link,List<string> addresses) {
+  if(addresses.Count==0)return new DiscoveryResult();
+  if(String.IsNullOrEmpty(CameraInit.EmbeddedRoot)){
+   var partialResult=new DiscoveryResult();
+   partialResult.Warnings.Add("SDK indisponível. Exibindo respostas das outras fontes.");
+   return partialResult;
+  }
+  try {return CameraInit.Search(link.IP.ToString(),addresses.ToArray());}
+  catch(Exception e){
+   var result=new DiscoveryResult();
+   result.Warnings.Add("Busca por SDK: "+e.Message);
+   return result;
+  }
+ }
+ // Only enrich live, on-link responders. Cached entries never initiate SDK queries.
+ internal static List<string> LocalResponders(Cable link,IEnumerable<Device> replies){
+  var seen=new HashSet<string>();
+  var addresses=new List<string>();
+  if(link.Mask==null || link.IP==null)return addresses;
+  var mask=link.Mask.GetAddressBytes();
+  foreach(var d in replies){
+   if(d.Source!="DHDiscover" && d.Source!="ONVIF")continue;
+   IPAddress ip;
+   if(!IPAddress.TryParse(d.IP,out ip)||ip.AddressFamily!=AddressFamily.InterNetwork||
+      ip.Equals(link.IP)||link.OutsideSubnet(d.IP))continue;
+   var bytes=ip.GetAddressBytes();
+   if(bytes[0]==0||bytes[0]==127||bytes[0]>=224)continue;
+   if(mask[3]<254 && (Enumerable.Range(0,4).All(i=>(bytes[i]&~mask[i])==0)||
+      Enumerable.Range(0,4).All(i=>(bytes[i]|mask[i])==255)))continue;
+   if(seen.Add(ip.ToString()))addresses.Add(ip.ToString());
+  }
+  return addresses;
+ }
+ internal static DiscoveryResult FinishDiscovery(DiscoveryResult result,IEnumerable<Device> replies,
+     DiscoveryResult sdk,Func<IEnumerable<Device>> readArp){
+  result.Warnings.AddRange(sdk.Warnings);
+  var observations=new List<Device>(sdk.Devices);
+  observations.AddRange(replies);
+  try{observations.AddRange(readArp());}
+  catch(Exception e){result.Warnings.Add("Cache ARP: "+e.Message);}
+  result.Consolidate(observations);
+  return result;
+ }
+ public static DiscoveryResult Discover(Cable link){
+  var local=link.IP;
+
+  Func<List<Device>>[] providers={() => DiscoverOnvif(local),() => VendorDiscovery.Discover(local)};
+  string[] names={"ONVIF","Descoberta do fabricante"};
   var tasks=providers.Select(provider=>System.Threading.Tasks.Task.Run(provider)).ToArray();
   var result=new DiscoveryResult();
   var devices=new List<Device>();
@@ -152,8 +200,10 @@ public static class Net {
    catch(Exception ex){result.Warnings.Add(names[i]+": "+ex.Message);continue;}
    devices.AddRange(replies);
   }
-  result.Consolidate(devices);
-  return result;
+  var addresses=LocalResponders(link,devices);
+  if(addresses.Count>1024)result.Warnings.Add("Complemento pelo SDK limitado a 1.024 equipamentos.");
+  var sdk=SearchSdk(link,addresses.Take(1024).ToList());
+  return FinishDiscovery(result,devices,sdk,()=>ReadArp(local));
  }
  public static IPAddress V4(string s){
   IPAddress ip;

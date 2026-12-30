@@ -265,6 +265,30 @@ mod tests {
         }
     }
     #[test]
+    fn local_and_range_share_favorite_identity() {
+        let mut fav = Favorites::default();
+        let mut local = device("192.0.2.10", "");
+        local.source = "DHDiscover".into();
+        fav.toggle(&local);
+        assert!(fav.entries.is_empty());
+        local.mac = "02-AB-CD-12-34-56".into();
+        local.info.insert(
+            "origins".into(),
+            "SDK Intelbras/Dahua + DHDiscover + Cache ARP".into(),
+        );
+        local.info.insert(
+            "mac_origins".into(),
+            "SDK Intelbras/Dahua + Cache ARP".into(),
+        );
+        fav.toggle(&local);
+        for mac in ["02abcd123456", "02:ab:cd:12:34:56", "02ab.cd12.3456"] {
+            assert!(fav.contains(&device("192.0.2.23", mac)));
+        }
+        assert!(!fav.contains(&device("192.0.2.10", "02-AB-CD-12-34-57")));
+        assert!(local.detail("origins").contains("DHDiscover"));
+        assert!(!local.detail("mac_origins").contains("DHDiscover"));
+    }
+    #[test]
     fn favorite_reopens_and_follows_mac() {
         let path = std::env::temp_dir().join(format!(
             "fav-test-{}-{}.json",

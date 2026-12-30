@@ -235,7 +235,7 @@ impl App {
             let host=&data["sdkHost"];
             ui.colored_label(if host["ok"]==true{DARK_GREEN}else{NEW_DEVICE},format!("NetSDK · {}",show(&host["state"])));
             ui.label(format!("FFmpeg · {}",show(&data["ffmpeg"])));
-            caption(ui,"O SDK atende à busca por faixa e à inicialização. O FFmpeg atende ao vídeo RTSP. O painel web CGI funciona de forma independente.");
+            caption(ui,"O SDK complementa a busca local e atende à busca por faixa e à inicialização. O FFmpeg atende ao vídeo RTSP. O painel web CGI funciona de forma independente.");
         });
     }
 }

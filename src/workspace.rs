@@ -130,7 +130,8 @@ impl App {
         }
         for (key, v) in [
             ("MAC", d.mac.as_str()),
-            ("Origem", d.source.as_str()),
+            ("Fontes", d.detail("origins")),
+            ("MAC via", d.detail("mac_origins")),
             ("Porta", d.detail("port")),
             ("Máscara", d.detail("mask")),
             ("Gateway", d.detail("gateway")),
@@ -355,11 +356,13 @@ impl App {
                                         if w > 475. {
                                             ui.add(
                                                 egui::Label::new(
-                                                    RichText::new(&d.source).color(SLATE).size(13.),
+                                                    RichText::new(d.detail("origins"))
+                                                        .color(SLATE)
+                                                        .size(13.),
                                                 )
                                                 .truncate(),
                                             )
-                                            .on_hover_text(&d.source);
+                                            .on_hover_text(d.detail("origins"));
                                         }
                                     });
                                 } else {
@@ -524,7 +527,13 @@ impl App {
             caption(ui,&format!("{} registros da busca anterior sem confirmação na atualização parcial. Ações indisponíveis.",count.len()));
             for i in count {
                 let d = &self.activity.unconfirmed[i];
-                ui.label(format!("{}   {}   {}   {}", d.ip, d.model, d.mac, d.source));
+                ui.label(format!(
+                    "{}   {}   {}   {}",
+                    d.ip,
+                    d.model,
+                    d.mac,
+                    d.detail("origins")
+                ));
             }
             return;
         }

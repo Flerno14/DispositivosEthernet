@@ -10,7 +10,9 @@ using System.Threading;
 
 internal static class MacVerification {
     internal static string Normalize(string value) {
-        string digits=(value??"").Trim().Replace("-","").Replace(":","").ToUpperInvariant();
+        string raw=(value??"").Trim();
+        if(raw.Length==14 && Regex.IsMatch(raw,@"\A[0-9A-Fa-f]{4}(?:\.[0-9A-Fa-f]{4}){2}\z"))raw=raw.Replace(".","");
+        string digits=raw.Replace("-","").Replace(":","").ToUpperInvariant();
         if (!Regex.IsMatch(digits,@"\A[0-9A-F]{12}\z") || digits=="000000000000" || (Convert.ToInt32(digits.Substring(0,2),16)&1)!=0) return "";
         return string.Join("-",Enumerable.Range(0,6).Select(i=>digits.Substring(i*2,2)));
     }

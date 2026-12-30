@@ -181,14 +181,12 @@ fn structured_phase_only() {
     );
 }
 fn needs_sdk(r: &Value) -> bool {
-    r["op"] == "compatibility"
-        || r["op"] == "initialize"
-        || (r["op"] == "scan" && !r["range"].is_null())
+    r["op"] == "compatibility" || r["op"] == "initialize" || r["op"] == "scan"
 }
 
-fn dispatch(worker: &mut Option<Engine>, request: &Value) -> Result<Value, Failure> {
+fn dispatch(worker: &mut Option<Engine>, request: &Value, sdk: bool) -> Result<Value, Failure> {
     if worker.is_none() {
-        *worker = Some(Engine::start(needs_sdk(request)).map_err(Failure::rejected)?);
+        *worker = Some(Engine::start(sdk).map_err(Failure::rejected)?);
     }
     match worker.as_mut().unwrap().run(request) {
         Ok(e) if e.ok => Ok(e.data.unwrap_or(Value::Null)),
@@ -206,7 +204,8 @@ fn sdk_routes() {
     assert!(needs_sdk(&json!({"op":"initialize"})));
     assert!(needs_sdk(&json!({"op":"compatibility"})));
     assert!(needs_sdk(&json!({"op":"scan","range":"a"})));
-    for op in ["scan", "video", "apply", "verify_mac", "links", "ntp_apply"] {
+    assert!(needs_sdk(&json!({"op":"scan"})));
+    for op in ["video", "apply", "verify_mac", "links", "ntp_apply"] {
         assert!(!needs_sdk(&json!({"op":op})));
     }
 }
@@ -220,17 +219,27 @@ impl Bridge {
             let mut sdk = None;
             for request in jobs {
                 let mut result = if needs_sdk(&request) {
-                    dispatch(&mut sdk, &request)
+                    dispatch(&mut sdk, &request, true)
                 } else {
-                    dispatch(&mut native, &request)
+                    dispatch(&mut native, &request, false)
                 };
+                // A scan is read-only. Never retry writes or use an unverified SDK.
+                if request["op"] == "scan" && result.is_err() && sdk.is_none() {
+                    let failure = &result.as_ref().unwrap_err().message;
+                    if let Ok(mut partial) = dispatch(&mut native, &request, false) {
+                        if let Some(warnings) = partial["warnings"].as_array_mut() {
+                            warnings.push(Value::String(format!("Busca sem SDK. {failure}")));
+                        }
+                        result = Ok(partial);
+                    }
+                }
                 if request["op"] == "compatibility" {
                     if let Ok(Value::Object(data)) = &mut result {
                         let loaded = data.get("sdkLoaded") == Some(&Value::Bool(true));
                         let state = if loaded {
                             "Carregado e verificado"
                         } else {
-                            "Indisponível · busca por faixa com cobertura parcial"
+                            "Indisponível · buscas local e por faixa com cobertura parcial"
                         };
                         let report = serde_json::json!({"ok":loaded,"state":state});
                         data.insert("sdkHost".into(), report);

@@ -58,7 +58,7 @@ public static class Engine {
         var link=links.FirstOrDefault(c=>c.Id==r.adapter && c.Up && c.IP!=null && c.IP.ToString()==r.local);
         if (link==null) throw new Exception("A conexão de rede mudou. Confira a placa e o IPv4.");
         if (r.op=="scan") {
-            var scan=r.range==null ? Net.Discover(link.IP) : RangeDiscovery.Search(link,r.range);
+            var scan=r.range==null ? Net.Discover(link) : RangeDiscovery.Search(link,r.range);
             return new { devices=scan.Devices.Select(d=>new {ip=d.IP,mac=d.MAC??"",model=d.Model??"",info=d.Info,source=d.Source,onvif=d.URL,web=d.WebURL??new Uri(d.URL).GetLeftPart(UriPartial.Authority),outside=link.OutsideSubnet(d.IP)}).ToArray(), warnings=scan.Warnings };
         }
         var endpoint=Endpoint(r);

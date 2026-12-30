@@ -278,7 +278,7 @@ fn csv(devices: &[Device], rows: &[usize], when: &str) -> String {
             d.detail("firmware"),
             d.detail("date"),
             d.state().0,
-            &d.source,
+            d.detail("origins"),
             if d.conflict() {
                 "Possível"
             } else {

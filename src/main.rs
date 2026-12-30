@@ -822,6 +822,12 @@ impl App {
                             "model" => d.model = s.into(),
                             "mac" => {
                                 if let Some(value) = mac.as_ref() {
+                                    if favorites::normalized_mac(&d.mac).as_ref() != Some(value) {
+                                        d.info.insert(
+                                            "mac_origins".into(),
+                                            "Painel web (CGI)".into(),
+                                        );
+                                    }
                                     d.mac = value.clone();
                                 }
                             }
@@ -1829,6 +1835,8 @@ const INFO_GROUPS: &[(&str, &[(&str, &str)])] = &[
         "Rede",
         &[
             ("mac", "MAC"),
+            ("mac_origins", "Origem do MAC"),
+            ("origins", "Fontes da busca"),
             ("port", "Porta de serviço"),
             ("mask", "Máscara de sub-rede"),
             ("gateway", "Gateway"),
@@ -1897,6 +1905,11 @@ impl Device {
         match key {
             "model" => &self.model,
             "mac" => &self.mac,
+            "origins" => self
+                .info
+                .get(key)
+                .map(String::as_str)
+                .unwrap_or(&self.source),
             _ => self.info.get(key).map(String::as_str).unwrap_or(""),
         }
     }

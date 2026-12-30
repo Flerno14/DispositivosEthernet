@@ -100,6 +100,22 @@ internal static class VendorDiscovery
         return obj.TryGetValue(name, out value) ? Convert.ToString(value, CultureInfo.InvariantCulture) : "";
     }
 
+    internal static string ReadMac(params Dictionary<string,object>[] sections)
+    {
+        foreach(var section in sections){
+            if(section==null)continue;
+            foreach(var field in section){
+                if(!string.Equals(field.Key,"mac",StringComparison.OrdinalIgnoreCase) &&
+                   !string.Equals(field.Key,"macAddress",StringComparison.OrdinalIgnoreCase))continue;
+                var raw=(field.Value as string??"").Trim();
+                if(!Regex.IsMatch(raw,@"\A(?:[0-9a-fA-F]{12}|[0-9a-fA-F]{2}(?:[:-][0-9a-fA-F]{2}){5}|[0-9a-fA-F]{4}(?:\.[0-9a-fA-F]{4}){2})\z"))continue;
+                var mac=MacVerification.Normalize(raw);
+                if(mac.Length!=0)return mac;
+            }
+        }
+        return "";
+    }
+
     internal static Device Parse(byte[] packet, IPAddress source)
     {
         if (source.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(source)) return null;
@@ -130,10 +146,7 @@ internal static class VendorDiscovery
         }
         string model = Field(info, "DeviceType");
         if (model.Length == 0 && Field(info, "SerialNo").Length == 0 && Field(info, "DeviceClass").Length == 0) return null;
-        string mac = Field(info, "Mac");
-        if (mac.Length == 0) mac = Field(info, "mac");
-        if (mac.Length == 0) mac = Field(parameters, "mac");
-        if (!Regex.IsMatch(mac, @"\A[0-9a-fA-F]{2}([:-][0-9a-fA-F]{2}){5}\z")) mac = "";
+        string mac = ReadMac(info,ipv4,parameters);
         int port;
         bool knownPort = int.TryParse(Field(info, "HttpPort"), out port) && port >= 1 && port <= 65535;
         if (!knownPort) port = 80;
@@ -141,7 +154,7 @@ internal static class VendorDiscovery
         if (model.Length > 60) model = model.Substring(0, 60);
         var result = new Device {
             IP = source.ToString(),
-            MAC = mac.Replace(':','-').ToUpperInvariant(),
+            MAC = mac,
             Source = "DHDiscover",
             Model = model,
             WebURL = knownPort ? new UriBuilder("http", source.ToString(), port).Uri.AbsoluteUri : null,

@@ -53,14 +53,6 @@ internal static class RangeDiscovery {
         }finally{IcmpCloseHandle(handle);}
     }
 
-    static DiscoveryResult SearchSdk(Cable link,List<string> addresses) {
-        try {return CameraInit.Search(link.IP.ToString(),addresses.ToArray());}
-        catch(Exception e){
-            var result=new DiscoveryResult();
-            result.Warnings.Add("Busca por SDK: "+e.Message);
-            return result;
-        }
-    }
     internal static DiscoveryResult Search(Cable link,string text) {
         var requested=Parse(text);
         uint index=(uint)NetworkInterface.GetAllNetworkInterfaces().Single(n=>n.Id==link.Id).GetIPProperties().GetIPv4Properties().Index;
@@ -77,7 +69,7 @@ internal static class RangeDiscovery {
         var result=new DiscoveryResult();
         if(noRoute>0)result.Warnings.Add(noRoute+" endereço(s) sem rota para a busca complementar pela interface selecionada.");
         if(sdkTargets.Count==0)return result;
-        var sdkSearch=Task.Run(()=>SearchSdk(link,sdkTargets));
+        var sdkSearch=Task.Run(()=>Net.SearchSdk(link,sdkTargets));
         var live=new ConcurrentDictionary<uint,Device>();
         var discovery=Task.Run(()=>VendorDiscovery.DiscoverRange(link.IP,index,targets.Select(Address)));
         Parallel.ForEach(targets,new ParallelOptions{MaxDegreeOfParallelism=16},n=>{
@@ -88,14 +80,12 @@ internal static class RangeDiscovery {
             }
         });
         var sdk=sdkSearch.GetAwaiter().GetResult();
-        result.Warnings.AddRange(sdk.Warnings);
-        var observations=new List<Device>(sdk.Devices);
+        var observations=new List<Device>();
         try { observations.AddRange(discovery.GetAwaiter().GetResult()); }
         catch(System.Net.Sockets.SocketException e){result.Warnings.Add("Descoberta de modelo por faixa: "+e.Message);}
         observations.AddRange(live.Values);
-        observations.AddRange(Net.ReadArp(link.IP).Where(entry=>targets.Contains(Number(IPAddress.Parse(entry.IP)))));
-        result.Consolidate(observations);
-        return result;
+        return Net.FinishDiscovery(result,observations,sdk,
+            ()=>Net.ReadArp(link.IP).Where(entry=>targets.Contains(Number(IPAddress.Parse(entry.IP)))));
     }
 }
 

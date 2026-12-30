@@ -11,7 +11,40 @@ internal static class Regression {
     static Device Sample(string mac,string source){
         return new Device{IP="10.0.0.10",MAC=mac,Source=source};
     }
+    static Device ParseReply(string name,string mac) {
+        var info=new System.Collections.Generic.Dictionary<string,object>{{"DeviceType","SS 5532 MF W"},{name,mac}};
+        var json=new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new{ @params=new{deviceInfo=info}});
+        var header=new byte[32];header[0]=32;
+        System.Text.Encoding.ASCII.GetBytes("DHIP").CopyTo(header,4);
+        return VendorDiscovery.Parse(header.Concat(System.Text.Encoding.UTF8.GetBytes(json)).ToArray(),System.Net.IPAddress.Parse("10.0.0.10"));
+    }
+    static void LocalDiscovery(){
+        const string mac="02-00-00-00-00-01", sdkName="SDK Intelbras/Dahua";
+        foreach(var key in new[]{"mac","Mac","MAC","MacAddress","MACAddress"})
+            foreach(var text in new[]{mac,"02:00:00:00:00:01","020000000001","0200.0000.0001"})
+                Check(ParseReply(key,text).MAC==mac,"MAC "+key+" "+text);
+        foreach(var text in new[]{"","000000000000","010000000001","FFFFFFFFFFFF","not-a-mac"})
+            Check(ParseReply("MAC",text).MAC=="","invalid identity "+text);
+        var link=new Cable{IP=System.Net.IPAddress.Parse("10.0.0.1"),Mask=System.Net.IPAddress.Parse("255.255.255.0")};
+        var vendor=ParseReply("MAC","");
+        var cache=Sample(mac,"Cache ARP");cache.IP="10.0.0.11";
+        var peers=new[]{vendor,Sample("","ONVIF"),cache,new Device{IP="10.0.0.1",Source="DHDiscover"},new Device{IP="10.0.1.9",Source="ONVIF"},new Device{IP="10.0.0.255",Source="ONVIF"}};
+        Check(Net.LocalResponders(link,peers).SequenceEqual(new[]{"10.0.0.10"}),"only unique local responders");
+        var sdk=new DiscoveryResult();sdk.Devices.Add(Sample(mac,sdkName));
+        var found=Net.FinishDiscovery(new DiscoveryResult(),new[]{vendor,Sample("","ONVIF")},sdk,()=>new[]{Sample(mac,"Cache ARP")}).Devices.Single();
+        Check(found.MAC==mac && found.Model==vendor.Model,"SDK supplies missing MAC");
+        Check(found.Info["origins"]==sdkName+" + DHDiscover + ONVIF + Cache ARP" && found.Info["mac_origins"]==sdkName+" + Cache ARP","source attribution");
+        var partial=new DiscoveryResult();partial.Warnings.Add("sdk unavailable");
+        var late=Net.FinishDiscovery(new DiscoveryResult(),new[]{ParseReply("MAC","")},partial,()=>new[]{Sample(mac,"Cache ARP")});
+        Check(late.Devices.Single().MAC==mac && late.Warnings.Count==1,"late ARP without SDK");
+        var offline=Net.FinishDiscovery(new DiscoveryResult(),new[]{ParseReply("MAC",mac)},partial,()=>{throw new IOException();});
+        Check(offline.Devices.Single().MAC==mac && offline.Warnings.Count==2,"ARP failure preserves other replies");
+        var conflict=new DiscoveryResult();conflict.Devices.Add(Sample(mac,sdkName));
+        var split=Net.FinishDiscovery(new DiscoveryResult(),new[]{ParseReply("MAC","020000000002")},conflict,()=>new Device[0]);
+        Check(split.Devices.Count==2 && split.Devices.All(d=>d.Info.ContainsKey("conflict"))&&split.Devices.All(d=>!d.Info["origins"].Contains("+")),"no identity merge on conflict");
+    }
     public static void Main(){
+        LocalDiscovery();
         string temporary=Path.GetTempFileName();
         try{
             File.WriteAllText(temporary,"abc");
