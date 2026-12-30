@@ -7,7 +7,7 @@ using System.Web.Script.Serialization;
 using Map=System.Collections.Generic.Dictionary<string,object>;
 
 // One short-lived Web5 session per review or execution. Never replay a reboot.
-internal sealed class RpcRestart {
+internal sealed partial class RpcRestart {
     readonly Uri endpoint;
     readonly IPAddress local;
     readonly CookieContainer cookies=new CookieContainer();

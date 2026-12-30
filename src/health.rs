@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(test)]
+mod disk_tests;
+mod disks;
 #[derive(PartialEq)]
 enum Stage {
     Form,
@@ -8,6 +11,7 @@ enum Stage {
 }
 
 pub(super) struct Check {
+    disks: Option<disks::Report>,
     timeline: Option<timeline::Timeline>,
     device: Device,
     stage: Stage,
@@ -34,6 +38,7 @@ pub(super) fn match_device<'a>(devices: &'a [Device], mac: &str, sn: &str) -> Op
 impl Check {
     pub(super) fn new(device: Device) -> Self {
         Self {
+            disks: None,
             timeline: None,
             device,
             stage: Stage::Form,
@@ -52,8 +57,16 @@ impl Check {
             ..Self::new(device)
         }
     }
+    pub(super) fn disks(device: Device) -> Self {
+        Self {
+            disks: Some(Default::default()),
+            ..Self::new(device)
+        }
+    }
     fn query(&self) -> &'static str {
-        if self.timeline.is_some() {
+        if self.disks.is_some() {
+            "storage_health"
+        } else if self.timeline.is_some() {
             "timeline"
         } else {
             "media_check"
@@ -74,6 +87,9 @@ impl Check {
         self.probe = restart::Recovery::resumed(true).request(d, d.detail("serial"), 0);
         self.probe["local"] = json!(link.ip);
         self.probe["adapter"] = json!(link.id);
+        if let Some(r) = &self.disks {
+            self.probe["storageSdk"] = json!(r.sdk);
+        }
         self.stage = Stage::Network;
         self.start = Instant::now();
         self.probe.clone()
@@ -94,6 +110,10 @@ impl Check {
                 ));
                 return None;
             }
+            Err(_) if !net && self.disks.is_some() => {
+                self.rows.push(("Consulta","Sem dados. Confira a série e a permissão da conta. Se o método não for compatível, selecione o outro.".into()));
+                return None;
+            }
             _ => {
                 self.rows.push((
                     "Consulta",
@@ -109,6 +129,11 @@ impl Check {
                 ("sdk", "Porta SDK"),
                 ("rtsp", "RTSP"),
             ] {
+                if let Some(r) = &self.disks {
+                    if key != if r.sdk { "sdk" } else { "online" } {
+                        continue;
+                    }
+                }
                 let yes = data[key] == true;
                 missing |= !yes;
                 self.rows.push((
@@ -131,7 +156,8 @@ impl Check {
                 }
                 .into(),
             ));
-            if !same || data["online"] != true {
+            let sdk = self.disks.as_ref().is_some_and(|r| r.sdk);
+            if !same || data[if sdk { "sdk" } else { "online" }] != true {
                 return None;
             }
             self.ok = !missing;
@@ -141,12 +167,22 @@ impl Check {
                 std::mem::take(&mut self.user),
                 std::mem::take(&mut self.password),
             );
+            if self.disks.is_some() {
+                req["op"] = json!("storage_health");
+                if let Some(n) = data["port"].as_u64().filter(|p| (1..=65535).contains(p)) {
+                    req["restartPort"] = json!(n);
+                }
+            }
             if let Some(t) = &self.timeline {
                 req["op"] = json!("timeline");
                 req["eventHours"] = json!(t.hours);
                 req["allEvents"] = json!(t.all);
             }
             return Some(req);
+        }
+        if let Some(r) = &mut self.disks {
+            self.ok = r.load(data, &mut self.rows);
+            return None;
         }
         if let Some(t) = &mut self.timeline {
             self.ok = t.load(data, &mut self.rows);
@@ -210,7 +246,9 @@ impl App {
         self.status = format!(
             "{} · {}",
             h.device.ip,
-            if h.ok && h.timeline.is_some() {
+            if h.ok && h.disks.is_some() {
+                "Consulta de armazenamento concluída"
+            } else if h.ok && h.timeline.is_some() {
                 "Consulta de eventos concluída"
             } else if h.ok {
                 "Vídeo e gravação confirmados"
@@ -219,7 +257,9 @@ impl App {
             }
         );
         self.activity.record_classified(
-            if h.timeline.is_some() {
+            if h.disks.is_some() {
+                "storage_health"
+            } else if h.timeline.is_some() {
                 "timeline"
             } else {
                 "health"
@@ -270,14 +310,15 @@ impl App {
         let mut close = false;
         let mut run = false;
         let mut again = false;
+        let mut export = None;
         egui::Modal::new(egui::Id::new("camera-health")).show(ctx,|ui|{
- ui.set_width((ctx.screen_rect().width()-56.).clamp(245.,510.));
- ui.heading(if h.timeline.is_some(){"Eventos e reinício automático"}else{"Verificar vídeo e cartão"});
+ ui.set_width((ctx.screen_rect().width()-56.).clamp(245.,if h.disks.is_some(){650.}else{510.}));
+ ui.heading(if h.disks.is_some(){"Diagnóstico de cartões e discos"}else if h.timeline.is_some(){"Eventos e reinício automático"}else{"Verificar vídeo e cartão"});
  ui.horizontal_wrapped(|ui|{ui.strong(&d.ip);caption(ui,&d.model);});
  ui.separator();
  egui::ScrollArea::vertical().max_height((ctx.screen_rect().height()-185.).max(110.)).show(ui,|ui|{
  if h.stage==Stage::Form {
- if let Some(t)=&mut h.timeline{t.options(ui);}else{caption(ui,"Canal 1 · Fluxo principal e gravação recente no cartão. A câmera permanece ligada.");}
+ if let Some(r)=&mut h.disks{r.options(ui);}else if let Some(t)=&mut h.timeline{t.options(ui);}else{caption(ui,"Canal 1 · Fluxo principal e gravação recente no cartão. A câmera permanece ligada.");}
  if !link.usable(){ui.label("Selecione uma interface conectada em Descoberta.");}
  else if d.blocked() || favorites::normalized_mac(&d.mac).is_none() || d.detail("serial").trim().is_empty() || !batch::valid_url(d,&d.web){
  ui.label("Confira o MAC, a série e o painel web na ficha. Resolva conflitos antes de verificar.");
@@ -290,33 +331,42 @@ impl App {
  let pass=ui.add(egui::TextEdit::singleline(&mut h.password).password(true).desired_width(f32::INFINITY));
  if !h.notice.is_empty(){ui.label(&h.notice);}
  let valid=self.busy.is_empty()&&!h.user.trim().is_empty()&&!h.password.is_empty();
- run=primary(ui,if h.timeline.is_some(){"Consultar eventos e agenda"}else{"Iniciar verificação"},valid)||(valid&&pass.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter)));
+ run=primary(ui,if h.disks.is_some(){"Consultar armazenamento"}else if h.timeline.is_some(){"Consultar eventos e agenda"}else{"Iniciar verificação"},valid)||(valid&&pass.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter)));
  }
  }
  if h.running(){
- ui.horizontal_wrapped(|ui|{ui.spinner();ui.strong(if h.stage==Stage::Network{"Conferindo serviços e identidade"}else if h.timeline.is_some(){"Consultando logs e agenda"}else{"Verificando gravação e vídeo"});ui.label(format!("{} s",h.start.elapsed().as_secs()));});
- if h.timeline.is_none(){caption(ui,"A comparação do cartão usa duas leituras com 28 segundos de intervalo.");}
+ ui.horizontal_wrapped(|ui|{ui.spinner();ui.strong(if h.stage==Stage::Network{"Conferindo serviços e identidade"}else if h.disks.is_some(){"Consultando armazenamento"}else if h.timeline.is_some(){"Consultando logs e agenda"}else{"Verificando gravação e vídeo"});ui.label(format!("{} s",h.start.elapsed().as_secs()));});
+ if h.disks.is_none()&&h.timeline.is_none(){caption(ui,"A comparação do cartão usa duas leituras com 28 segundos de intervalo.");}
  }
- if h.stage==Stage::Done{ui.colored_label(if h.ok{DARK_GREEN}else{NEW_DEVICE},if h.ok&&h.timeline.is_some(){"Consulta concluída"}else if h.ok{"Vídeo e gravação confirmados"}else{"Verificação com pendências"});}
+ if h.stage==Stage::Done{ui.colored_label(if h.ok{DARK_GREEN}else{NEW_DEVICE},if h.ok&&(h.timeline.is_some()||h.disks.is_some()){"Consulta concluída"}else if h.ok{"Vídeo e gravação confirmados"}else{"Verificação com pendências"});}
  for (label,value) in &h.rows{detail_row(ui,label,value);}
- if h.stage==Stage::Done{if let Some(t)=&mut h.timeline{t.show(ui);}}
+ if h.stage==Stage::Done{if let Some(t)=&mut h.timeline{t.show(ui);}if let Some(r)=&h.disks{r.show(ui);}}
  });
  if !h.running(){
  ui.separator();
  ui.horizontal_wrapped(|ui|{
  if h.stage==Stage::Done{
  again=ui.button("Verificar novamente").clicked();
+ if let Some(r)=&h.disks{if ui.add_enabled(r.has_units(),egui::Button::new("Exportar CSV")).clicked(){export=r.export(d);if export.is_none(){h.notice="Sem unidades para exportar.".into();}}}
  if ui.button("Copiar resumo").clicked(){ctx.copy_text(format!("{} · {} · {}\n{}",d.model,d.ip,d.mac,h.summary().replace(" | ","\n")));h.notice="Diagnóstico copiado".into();}
- if h.notice=="Diagnóstico copiado"{caption(ui,&h.notice);}
+ if h.notice=="Diagnóstico copiado"||h.notice=="Sem unidades para exportar."{caption(ui,&h.notice);}
  }
  close=ui.button("Fechar").clicked()||ui.input(|i|i.key_pressed(egui::Key::Escape));
  });
  }
  });
+        if let Some((text, n)) = export {
+            self.export_catalog(text, n);
+            return;
+        }
         if close {
             self.health = None;
         } else if again {
-            self.health = Some(if let Some(t) = &h.timeline {
+            self.health = Some(if let Some(r) = &h.disks {
+                let mut next = Check::disks(d.clone());
+                next.disks.as_mut().unwrap().sdk = r.sdk;
+                next
+            } else if let Some(t) = &h.timeline {
                 let mut next = Check::events(d.clone());
                 if let Some(n) = &mut next.timeline {
                     n.hours = t.hours;

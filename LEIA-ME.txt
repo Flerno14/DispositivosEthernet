@@ -1,6 +1,11 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.19.0 • Windows
+Versão 6.20.0 • Windows
+
+Manutenção > Diagnóstico de cartões e discos
+Também disponível na ficha do equipamento. Escolha o painel web (padrão) ou o SDK Intelbras/Dahua. Use uma conta com permissão de consulta. O aplicativo confere MAC e série antes de enviar as credenciais. Não há gravação de configurações, formatação ou reinício nesta consulta.
+O diagnóstico mostra estado informado, modo de acesso, ocupação e espaço disponível por volume conforme o suporte do aparelho. O painel usa apenas campos com unidade explícita para informar bytes. O SDK permite calcular a ocupação sem presumir a unidade e pode listar a mesma mídia como cartão e disco. Os tamanhos não são somados. Uma resposta vazia não confirma ausência física.
+A ocupação alta pode fazer parte da gravação circular. Este diagnóstico não é um teste SMART nem estima vida útil. Para verificar gravação recente no cartão, use Verificar vídeo e cartão. Exporte os detalhes em CSV antes de fechar. O Histórico guarda um resumo e permite repetir a consulta após confirmar a identidade.
 
 Central > Monitorar
 Faça uma busca, marque os equipamentos na Central ou escolha Favoritos da busca. Confira os IPs e os MACs antes de iniciar. Cada sessão monitora até 64 equipamentos identificados na sub-rede da placa selecionada. A consulta usa ARP ativo sem credenciais. Não mede o funcionamento do vídeo, do painel web ou da gravação. O tempo exibido é o da consulta ARP.

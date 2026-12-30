@@ -196,7 +196,7 @@ internal static partial class CameraInit {
         bool rtsp=Probe(r,r.rtspPort,true);
         bool identity=false, mismatch=false;
         int port=r.restartPort;
-        if(online && r.checkIdentity){
+        if((online || r.storageSdk) && r.checkIdentity){
             var d=FindCamera(r);
             string value;
             identity=SameCamera(d,r);

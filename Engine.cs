@@ -42,7 +42,7 @@ internal sealed class Request {
     public int prefix;
     public int channel, stream, eventHours;
     public EncoderValues encoderBefore, encoderNext;
-    public bool sdkNetwork;
+    public bool sdkNetwork, storageSdk;
     public bool allEvents, includeLocal;
     public string[] ranges;
     public string[] monitored;
@@ -127,6 +127,13 @@ public static class Engine {
         }
         if(r.op=="encoder_review"||r.op=="encoder_apply")return WebCamera.Encoder(link.IP,endpoint,r);
         if(r.op=="timeline")return RpcRestart.Timeline(r,link.IP,endpoint);
+        if(r.op=="storage_health"){
+            if(r.mode!="web" || r.previous!=endpoint.Host || String.IsNullOrWhiteSpace(r.serial) ||
+               MacVerification.Normalize(r.mac)=="" || String.IsNullOrEmpty(r.password))
+                throw new Exception("Identidade ou acesso ausente para consultar armazenamento.");
+            if(r.storageSdk)return CameraInit.DiskReport(r);
+            return RpcRestart.DiskReport(r,link.IP,endpoint);
+        }
         if(r.op=="media_check")return RpcRestart.MediaCheck(r,link.IP,endpoint);
         if(r.sdkRestart)return CameraInit.Restart(r,endpoint);
         if(r.rpcRestart)return RpcRestart.Execute(r,link.IP,endpoint);

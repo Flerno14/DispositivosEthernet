@@ -1647,7 +1647,10 @@ impl App {
                     {
                         self.health = Some(health::Check::new(d.clone()));
                     }
-                    if ui
+                    if ui.add_enabled(self.busy.is_empty(), egui::Button::new("Diagnóstico de cartões e discos")).clicked() {
+                self.health=Some(health::Check::disks(d.clone()));
+            }
+            if ui
                         .add_enabled(
                             self.busy.is_empty(),
                             egui::Button::new("Eventos e reinício automático"),

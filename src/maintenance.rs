@@ -741,6 +741,9 @@ impl App {
         self.review.evidence(ui, d);
         let init = d.detail("initialization");
         if self.maintenance.is_menu(init) {
+            if ui.add_enabled(self.busy.is_empty(), egui::Button::new("Diagnóstico de cartões e discos")).clicked() {
+                self.health=Some(health::Check::disks(d.clone()));
+            }
             if ui
                 .add_enabled(
                     self.busy.is_empty(),

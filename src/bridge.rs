@@ -263,6 +263,7 @@ fn structured_phase_only() {
 fn needs_sdk(r: &Value) -> bool {
     r["sdkRestart"] == true
         || r["sdkNetwork"] == true
+        || (r["op"] == "storage_health" && r["storageSdk"] == true)
         || r["op"] == "media_check"
         || r["op"] == "return_status"
         || (r["op"] == "camera_backup" && r["sdkBackup"] == true)

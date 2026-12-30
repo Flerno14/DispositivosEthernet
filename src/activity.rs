@@ -109,6 +109,7 @@ fn action(op: &str) -> Option<&'static str> {
         "sync_clock" => "Sincronismo da hora",
         "reboot" => "Reinício",
         "timeline" => "Eventos e agenda",
+        "storage_health" => "Cartões e discos",
         "health" => "Vídeo e cartão",
         "return_status" => "Retorno da câmera",
         "clock_review" => "Consulta do relógio",
@@ -581,7 +582,7 @@ impl App {
         if self.health.as_ref().is_some_and(|h| h.running())
             && matches!(
                 reply.op.as_str(),
-                "return_status" | "media_check" | "timeline"
+                "return_status" | "media_check" | "timeline" | "storage_health"
             )
         {
             self.health_reply(reply);
@@ -869,10 +870,10 @@ impl App {
                         SLATE
                     };
                     ui.colored_label(color, &e.result);
-                    if matches!(e.action.as_str(),"Vídeo e cartão"|"Eventos e agenda") {
+                    if matches!(e.action.as_str(),"Vídeo e cartão"|"Eventos e agenda"|"Cartões e discos") {
                         let target=health::match_device(&self.devices,&e.mac,&e.serial);
                         if ui.add_enabled(target.is_some() && self.busy.is_empty(),egui::Button::new("Verificar novamente")).on_disabled_hover_text("Aguarde a operação ou atualize a busca para confirmar MAC e série.").clicked(){
-                            self.health=target.cloned().map(|d|if e.action=="Eventos e agenda"{health::Check::events(d)}else{health::Check::new(d)});
+                            self.health=target.cloned().map(|d|if e.action=="Cartões e discos"{health::Check::disks(d)}else if e.action=="Eventos e agenda"{health::Check::events(d)}else{health::Check::new(d)});
                         }
                     }
                 });
