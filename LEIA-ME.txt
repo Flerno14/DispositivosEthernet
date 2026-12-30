@@ -1,6 +1,13 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.13.1 • Windows
+Versão 6.14.0 • Windows
+
+Busca por várias faixas e rede local • 6.14.0
+• Em Descoberta, selecione a interface e Faixa IPv4. Use + Adicionar faixa e informe o IP inicial e final de cada intervalo. Marque Incluir busca local para consultar também a rede local na mesma operação. Busca local sozinha ignora as faixas.
+• O limite de 1.024 endereços é a soma das faixas. As extremidades contam. Ajuste faixas sobrepostas antes de iniciar. Enter em um campo de IP inicia a busca quando o conjunto inteiro é válido.
+• Em Gerenciar perfis, informe cliente e local e salve após ajustar as faixas. A troca de perfil recupera a combinação, interface e filtros. O usuário inicia a pesquisa. Os perfis anteriores continuam válidos.
+• As respostas são reunidas por IP e MAC. Confira Fontes na ficha do dispositivo. O mapa inclui os intervalos selecionados, sem preencher lacunas entre eles. Trocar faixas ou alternar a inclusão da rede local inicia uma nova comparação. Cancelar preserva os resultados anteriores.
+
 
 Exportação CSV • 6.13.1
 A janela Salvar como abre sobre a janela principal para listas descobertas, inventário e relatórios de lote. Cancelar devolve o controle à aplicação sem salvar o arquivo.

@@ -461,11 +461,27 @@ impl App {
     fn scope_changed(&self) -> bool {
         self.scanned
             && (self.custom_range != self.scanned_range.is_some()
-                || self.current_range() != self.scanned_range)
+                || self.current_range() != self.scanned_range
+                || self.extras() != self.scanned_extra
+                || self.ranges().is_err())
     }
     fn last_scope(&self) -> String {
         let range = match self.scanned_range {
-            Some((a, b)) => format!("{} – {}", Ipv4Addr::from(a), Ipv4Addr::from(b)),
+            Some((a, b)) => format!(
+                "{}{} – {}{}",
+                if self.scanned_extra.local {
+                    "Local + "
+                } else {
+                    ""
+                },
+                Ipv4Addr::from(a),
+                Ipv4Addr::from(b),
+                if self.scanned_extra.ranges.is_empty() {
+                    String::new()
+                } else {
+                    format!(" + {} faixa(s)", self.scanned_extra.ranges.len())
+                }
+            ),
             None => "Rede local".into(),
         };
         let link = if self.activity.scan_link.is_empty() {
@@ -746,7 +762,12 @@ impl App {
         for &i in rows {
             visible[i] = true;
         }
-        let cells = address_cells(self.scanned_range, &self.devices);
+        let mut cells = address_cells(self.scanned_range, &self.devices);
+        for &(a, b) in &self.scanned_extra.ranges {
+            for ip in a..=b {
+                cells.entry(ip).or_default();
+            }
+        }
         let mut group = None;
         let mut items = Vec::new();
         for (ip, indices) in cells {

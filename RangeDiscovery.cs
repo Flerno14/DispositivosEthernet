@@ -54,8 +54,22 @@ internal static class RangeDiscovery {
     }
 
     internal static DiscoveryResult Search(Cable link,string text,Action<string,int,int> report=null) {
-        if(report!=null)report("routes",0,0);
-        var requested=Parse(text);
+        return Multi(link,new[]{text},false,report);
+    }
+    internal static uint[] Plan(string[] ranges){
+        if(ranges==null || ranges.Length==0 || ranges.Length>1024)throw new Exception("Informe as faixas IPv4.");
+        var unique=new HashSet<uint>();
+        foreach(string range in ranges){
+            foreach(uint ip in Parse(range)){
+                if(!unique.Add(ip))throw new Exception("Há faixas IPv4 sobrepostas.");
+                if(unique.Count>1024)throw new Exception("Limite total de 1.024 endereços.");
+            }
+        }
+        return unique.OrderBy(n=>n).ToArray();
+    }
+    internal static DiscoveryResult Multi(Cable link,string[] ranges,bool includeLocal,Action<string,int,int> report){
+        var requested=Plan(ranges);
+        if(report!=null)report(includeLocal?"combined":"routes",0,0);
         uint index=(uint)NetworkInterface.GetAllNetworkInterfaces().Single(n=>n.Id==link.Id).GetIPProperties().GetIPv4Properties().Index;
         var local=Number(link.IP);var mask=link.Mask==null?0:Number(link.Mask);
         var sdkTargets=new List<string>();var targets=new HashSet<uint>();int noRoute=0;
@@ -69,11 +83,25 @@ internal static class RangeDiscovery {
         }
         var result=new DiscoveryResult();
         if(noRoute>0)result.Warnings.Add(noRoute+" endereço(s) sem rota para a busca complementar pela interface selecionada.");
-        if(sdkTargets.Count==0)return result;
+        if(sdkTargets.Count==0 && !includeLocal)return result;
+        var localTask=includeLocal?Task.Run(()=>Net.LocalReplies(link)):null;
         int completed=0;
         object progressLock=new object();
         if(report!=null)report("range",0,targets.Count);
-        var sdkSearch=Task.Run(()=>Net.SearchSdk(link,sdkTargets));
+        // Serialize SDK batches. Local broadcast runs alongside targeted discovery.
+        var sdkSearch=Task.Run(()=>{
+            if(localTask!=null){
+                var found=Net.LocalResponders(link,localTask.GetAwaiter().GetResult().Devices);
+                sdkTargets.AddRange(found.Take(1024).Except(sdkTargets).ToArray());
+            }
+            var sdkResult=Net.SearchSdk(link,sdkTargets.Take(1024).ToList());
+            if(sdkTargets.Count>1024){
+                var extra=Net.SearchSdk(link,sdkTargets.Skip(1024).ToList());
+                sdkResult.Devices.AddRange(extra.Devices);
+                sdkResult.Warnings.AddRange(extra.Warnings);
+            }
+            return sdkResult;
+        });
         var live=new ConcurrentDictionary<uint,Device>();
         var discovery=Task.Run(()=>VendorDiscovery.DiscoverRange(link.IP,index,targets.Select(Address)));
         Parallel.ForEach(targets,new ParallelOptions{MaxDegreeOfParallelism=16},n=>{
@@ -94,9 +122,15 @@ internal static class RangeDiscovery {
         try { observations.AddRange(discovery.GetAwaiter().GetResult()); }
         catch(System.Net.Sockets.SocketException e){result.Warnings.Add("Descoberta de modelo por faixa: "+e.Message);}
         observations.AddRange(live.Values);
+        if(localTask!=null){
+            var found=localTask.GetAwaiter().GetResult();
+            observations.AddRange(found.Devices);
+            result.Warnings.AddRange(found.Warnings);
+            if(Net.LocalResponders(link,found.Devices).Count>1024)result.Warnings.Add("Complemento local limitado a 1.024 equipamentos.");
+        }
         if(report!=null)report("merge",0,0);
         return Net.FinishDiscovery(result,observations,sdk,
-            ()=>Net.ReadArp(link.IP).Where(entry=>targets.Contains(Number(IPAddress.Parse(entry.IP)))));
+            ()=>Net.ReadArp(link.IP).Where(entry=>includeLocal||targets.Contains(Number(IPAddress.Parse(entry.IP)))));
     }
 }
 

@@ -73,7 +73,7 @@ pub(super) struct Activity {
     export: Option<(String, usize)>,
     pub(super) last_batch: Option<(String, usize)>,
     pub(super) exporting_batch: bool,
-    scope: Option<(String, String, Option<(u32, u32)>)>,
+    scope: Option<(String, String, Option<(u32, u32)>, range_plan::Extras)>,
 }
 
 pub(super) fn safe_ip(url: &str) -> Option<String> {
@@ -293,6 +293,24 @@ impl Activity {
             return;
         }
         self.target = match op {
+            "scan" if req["ranges"].is_array() => {
+                let ranges = req["ranges"].as_array().unwrap();
+                format!(
+                    "{}{} faixa(s) · {}",
+                    if req["includeLocal"] == true {
+                        "Local + "
+                    } else {
+                        ""
+                    },
+                    ranges.len(),
+                    ranges
+                        .iter()
+                        .take(4)
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            }
             "scan" => req["range"]
                 .as_str()
                 .map(str::to_owned)
@@ -376,7 +394,7 @@ fn csv(devices: &[Device], rows: &[usize], when: &str) -> String {
 impl App {
     pub(super) fn begin_scan(&mut self) {
         let link = self.connection();
-        self.activity.scope = Some((link.id, link.ip, self.current_range()));
+        self.activity.scope = Some((link.id, link.ip, self.current_range(), self.extras()));
     }
     pub(super) fn current_range(&self) -> Option<(u32, u32)> {
         if self.custom_range {
@@ -394,7 +412,7 @@ impl App {
         mut next: Vec<Device>,
         partial: bool,
     ) -> Result<(), String> {
-        let (id, ip, range) = self
+        let (id, ip, range, extra) = self
             .activity
             .scope
             .take()
@@ -403,7 +421,7 @@ impl App {
         if id != link.id || ip != link.ip {
             return Err("Interface alterada durante a busca. Busque novamente.".into());
         }
-        let compare = self.scanned && range == self.scanned_range;
+        let compare = self.scanned && range == self.scanned_range && extra == self.scanned_extra;
         if !compare {
             self.activity.before_partial = None;
         }
@@ -543,6 +561,7 @@ impl App {
             self.select_device(i);
         }
         self.scanned_range = range;
+        self.scanned_extra = extra;
         self.scanned = true;
         self.activity.scan_link = link.label();
         self.activity.partial_scan = partial;
@@ -1394,7 +1413,8 @@ mod tests {
         app.receive(Reply {
             op: "export_csv".into(),
             result: Ok(json!({"file":null})),
-        }).unwrap();
+        })
+        .unwrap();
         assert!(app.busy.is_empty() && app.activity.export.is_none());
         assert_eq!(app.status, "Exportação cancelada.");
     }

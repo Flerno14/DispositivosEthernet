@@ -12,6 +12,7 @@ mod health;
 mod maintenance;
 mod navigation;
 mod profiles;
+mod range_plan;
 mod reports;
 mod restart;
 mod review;
@@ -208,6 +209,9 @@ struct App {
     status: String,
     error: bool,
     scanned: bool,
+    include_local: bool,
+    more_ranges: Vec<range_plan::Row>,
+    scanned_extra: range_plan::Extras,
     custom_range: bool,
     range_start: String,
     range_end: String,
@@ -280,6 +284,9 @@ impl App {
             status: "Consultando interfaces de rede…".into(),
             error: false,
             scanned: false,
+            include_local: false,
+            more_ranges: Vec::new(),
+            scanned_extra: Default::default(),
             custom_range: false,
             range_start: String::new(),
             range_end: String::new(),
@@ -314,6 +321,7 @@ impl App {
         self.chosen = None;
         self.url.clear();
         self.clear_ports();
+        self.scanned_extra = Default::default();
         self.scanned_range = None;
         self.password.clear();
         self.scanned = false;
@@ -583,11 +591,20 @@ impl App {
             }
         }
         if op == "scan" && self.custom_range {
-            req["range"] = json!(format!(
-                "{}-{}",
-                self.range_start.trim(),
-                self.range_end.trim()
-            ));
+            let ranges = match self.ranges() {
+                Ok(v) => v.into_iter().map(range_plan::text).collect::<Vec<_>>(),
+                Err(e) => {
+                    self.status = e;
+                    self.error = true;
+                    return;
+                }
+            };
+            if ranges.len() == 1 && !self.include_local {
+                req["range"] = json!(ranges[0]);
+            } else {
+                req["ranges"] = json!(ranges);
+                req["includeLocal"] = json!(self.include_local);
+            }
         }
         if op == "ports" || op == "apply" || op == "model" {
             req["user"] = json!(self.user);
@@ -760,7 +777,10 @@ impl App {
         self.busy = op.into();
         self.error = false;
         self.status = match op {
-            "scan" if self.custom_range => "Consultando a faixa pelo SDK, DHDiscover e ICMP…",
+            "scan" if self.custom_range && self.include_local => {
+                "Buscando na rede local e nas faixas IPv4…"
+            }
+            "scan" if self.custom_range => "Consultando faixas pelo SDK, DHDiscover e ICMP…",
             "model" => "Consultando o modelo informado pelo equipamento…",
             "reconcile" => "Conferindo a série pelo painel web…",
             "details" => "Lendo informações do equipamento…",
@@ -1596,47 +1616,11 @@ impl App {
                 ui.selectable_value(&mut self.custom_range, false, "Busca local");
                 ui.selectable_value(&mut self.custom_range, true, "Faixa IPv4");
             });
-            let mut range_ready = true;
-            let mut enter = false;
-            if self.custom_range {
-                ui.columns(2, |cols| {
-                    let start = range_field(
-                        &mut cols[0],
-                        "IP inicial",
-                        &mut self.range_start,
-                        "10.100.20.1",
-                    );
-                    if start.changed() && !self.range_end_edited {
-                        self.range_end = suggested_end(&self.range_start);
-                    }
-                    let end = range_field(
-                        &mut cols[1],
-                        "IP final",
-                        &mut self.range_end,
-                        "10.100.20.255",
-                    );
-                    if end.changed() {
-                        self.range_end_edited = !self.range_end.is_empty()
-                            && self.range_end != suggested_end(&self.range_start);
-                    }
-                    let pressed = cols[0].input(|input| input.key_pressed(egui::Key::Enter));
-                    enter = pressed && (start.lost_focus() || end.lost_focus());
-                    if pressed
-                        && start.lost_focus()
-                        && validate_range(&self.range_start, &self.range_end).is_err()
-                    {
-                        end.request_focus();
-                    }
-                });
-                let validation = validate_range(&self.range_start, &self.range_end);
-                range_ready = validation.is_ok();
-                caption(
-                    ui,
-                    validation
-                        .err()
-                        .unwrap_or("Enter para buscar · Até 1.024 endereços"),
-                );
-            }
+            let (range_ready, enter) = if self.custom_range {
+                self.range_editor(ui)
+            } else {
+                (true, false)
+            };
             let link = self.connection();
             if let Some(message) = link.wifi_notice() {
                 egui::Frame::new()
@@ -1668,6 +1652,7 @@ impl App {
                 && range_ready;
             let refreshing = self.scanned
                 && self.scanned_range == self.current_range()
+                && self.scanned_extra == self.extras()
                 && (!self.custom_range || range_ready);
             let clicked = full_action(
                 ui,

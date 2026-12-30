@@ -36,7 +36,8 @@ internal sealed class Request {
     }
     public int prefix;
     public int channel, stream, eventHours;
-    public bool allEvents;
+    public bool allEvents, includeLocal;
+    public string[] ranges;
     public bool dhcp, report;
     public bool disableNtp, verifyOnly;
     internal string phase="before_send";
@@ -75,7 +76,7 @@ public static class Engine {
         if (r.op=="scan") {
             Action<string,int,int> report=null;
             if(r.progress)report=(stage,done,total)=>Console.WriteLine(new JavaScriptSerializer().Serialize(new {progress=stage,done,total}));
-            var scan=r.range==null ? Net.Discover(link,report) : RangeDiscovery.Search(link,r.range,report);
+            var scan=r.ranges!=null ? RangeDiscovery.Multi(link,r.ranges,r.includeLocal,report) : r.range==null ? Net.Discover(link,report) : RangeDiscovery.Search(link,r.range,report);
             return new { devices=scan.Devices.Select(d=>new {ip=d.IP,mac=d.MAC??"",model=d.Model??"",info=d.Info,source=d.Source,onvif=d.URL,web=d.WebURL??new Uri(d.URL).GetLeftPart(UriPartial.Authority),outside=link.OutsideSubnet(d.IP)}).ToArray(), warnings=scan.Warnings };
         }
         var endpoint=Endpoint(r);

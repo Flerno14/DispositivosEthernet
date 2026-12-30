@@ -9,6 +9,8 @@ struct Profile {
     site: String,
     adapter: String,
     custom: bool,
+    include_local: bool,
+    more_ranges: Vec<range_plan::Row>,
     start: String,
     end: String,
     query: String,
@@ -128,6 +130,14 @@ impl Profiles {
 }
 #[cfg(test)]
 #[test]
+fn old_profile_uses_one_interval_without_local() {
+    let p: Profile = serde_json::from_value(
+        json!({"custom":true,"start":"192.0.2.1","end":"192.0.2.20","client":"Teste"}),
+    )
+    .unwrap();
+    assert!(p.custom && !p.include_local && p.more_ranges.is_empty());
+}
+#[test]
 fn switch_clients_without_scan() {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut a = App::with_bridge(Bridge {
@@ -154,6 +164,11 @@ fn switch_clients_without_scan() {
     a.custom_range = true;
     a.range_start = "10.0.0.1".into();
     a.range_end = "10.0.0.99".into();
+    a.include_local = true;
+    let mut row = range_plan::Row::default();
+    row.start = "10.1.0.1".into();
+    row.end = "10.1.0.60".into();
+    a.more_ranges.push(row);
     a.profiles.client = "A".into();
     a.profiles.site = "Pátio".into();
     a.list.query = "VIP".into();
@@ -172,6 +187,7 @@ fn switch_clients_without_scan() {
     a.save_profile();
     let second = a.profiles.active.unwrap();
     assert_ne!(first, second);
+    assert!(!a.include_local && a.more_ranges.is_empty());
     a.activity.record("scan", "10.0.0.9".into(), "b");
     let saved = fs::read_to_string(root.join("perfis.json")).unwrap();
     assert!(!saved.contains("test-only") && !saved.contains("password"));
@@ -181,6 +197,8 @@ fn switch_clients_without_scan() {
     a.activate_profile(Some(first));
     assert!(a.custom_range && a.map_view && a.password.is_empty() && !a.scanned);
     assert_eq!(a.range_end, "10.0.0.99");
+    assert!(a.include_local && a.more_ranges.len() == 1);
+    assert_eq!(a.more_ranges[0].end, "10.1.0.60");
     assert_eq!(a.list.query, "VIP");
     assert_eq!(a.link, 0);
     assert!(a.list.status == StatusFilter::Conflict);
@@ -237,6 +255,11 @@ impl App {
             self.link = 0;
         }
         self.custom_range = p.custom;
+        self.include_local = p.include_local;
+        self.more_ranges = p.more_ranges;
+        for r in &mut self.more_ranges {
+            r.restore();
+        }
         self.range_start = p.start;
         self.range_end = p.end;
         self.range_end_edited =
@@ -262,11 +285,9 @@ impl App {
         let client = self.profiles.client.trim().to_owned();
         let site = self.profiles.site.trim().to_owned();
         let adapter = self.connection().id;
-        if client.is_empty()
-            || adapter.is_empty()
-            || (self.custom_range && validate_range(&self.range_start, &self.range_end).is_err())
-        {
-            self.profiles.warning = "Informe cliente, interface e faixa válida para salvar.".into();
+        if client.is_empty() || adapter.is_empty() || self.ranges().is_err() {
+            self.profiles.warning =
+                "Informe cliente, interface e faixas válidas para salvar.".into();
             return;
         }
         let profile = Profile {
@@ -274,6 +295,12 @@ impl App {
             site,
             adapter,
             custom: self.custom_range,
+            include_local: self.custom_range && self.include_local,
+            more_ranges: if self.custom_range {
+                self.more_ranges.clone()
+            } else {
+                vec![]
+            },
             start: self.range_start.trim().into(),
             end: self.range_end.trim().into(),
             query: self.list.query.clone(),
@@ -330,7 +357,7 @@ impl App {
             ui.collapsing("Gerenciar perfis",|ui|{
                 ui.add(egui::TextEdit::singleline(&mut self.profiles.client).hint_text("Cliente").char_limit(80));
                 ui.add(egui::TextEdit::singleline(&mut self.profiles.site).hint_text("Local (opcional)").char_limit(80));
-                caption(ui,"Salva interface, faixa e filtros atuais. Novos cadastros recebem cliente e local. Trocar de perfil limpa a busca e separa o histórico.");
+                caption(ui,"Salva interface, modo local, faixas e filtros atuais. Novos cadastros recebem cliente e local. Trocar de perfil limpa a busca e separa o histórico.");
                 let update=self.profiles.current().is_some_and(|p|p.client.to_lowercase()==self.profiles.client.trim().to_lowercase()&&p.site.to_lowercase()==self.profiles.site.trim().to_lowercase());
                 if primary(ui,if update{"Atualizar perfil"}else{"Criar e selecionar"},enabled){self.save_profile();}
                 if let Some(id)=self.profiles.active{

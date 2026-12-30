@@ -186,8 +186,7 @@ public static class Net {
   result.Consolidate(observations);
   return result;
  }
- public static DiscoveryResult Discover(Cable link,Action<string,int,int> report=null){
-  if(report!=null)report("local",0,0);
+ internal static DiscoveryResult LocalReplies(Cable link){
   var local=link.IP;
 
   Func<List<Device>>[] providers={() => DiscoverOnvif(local),() => VendorDiscovery.Discover(local)};
@@ -201,12 +200,21 @@ public static class Net {
    catch(Exception ex){result.Warnings.Add(names[i]+": "+ex.Message);continue;}
    devices.AddRange(replies);
   }
+  result.Devices.AddRange(devices);
+  return result;
+ }
+ public static DiscoveryResult Discover(Cable link,Action<string,int,int> report=null){
+  if(report!=null)report("local",0,0);
+  var replies=LocalReplies(link);
+  var result=new DiscoveryResult();
+  result.Warnings.AddRange(replies.Warnings);
+  var devices=replies.Devices;
   var addresses=LocalResponders(link,devices);
   if(addresses.Count>1024)result.Warnings.Add("Complemento pelo SDK limitado a 1.024 equipamentos.");
   if(report!=null)report("sdk",0,0);
   var sdk=SearchSdk(link,addresses.Take(1024).ToList());
   if(report!=null)report("merge",0,0);
-  return FinishDiscovery(result,devices,sdk,()=>ReadArp(local));
+  return FinishDiscovery(result,devices,sdk,()=>ReadArp(link.IP));
  }
  public static IPAddress V4(string s){
   IPAddress ip;
@@ -257,5 +265,6 @@ public static class Net {
   }
  }
 }
+
 
 

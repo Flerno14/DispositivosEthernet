@@ -19,6 +19,7 @@ pub struct Progress {
 impl Progress {
     pub fn label(&self) -> &'static str {
         match self.progress.as_str() {
+            "combined" => "Buscando na rede local e nas faixas",
             "local" => "Buscando na rede local",
             "routes" => "Verificando rotas",
             "range" if self.total > 0 => "Testando respostas ICMP",

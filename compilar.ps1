@@ -58,6 +58,14 @@ try {
         $exe = "pacote\DispositivosEthernet-$version-$arch.exe"
         $env:NETSDK_FILE=if($arch -eq 'x64') {Join-Path $env:LOCALAPPDATA 'DispositivosEthernet\NetSDK\Win64-92777\dhnetsdk.dll'} else {Join-Path ${env:ProgramFiles(x86)} 'IP Utility\dhnetsdk.dll'}
         $expected=if($arch -eq 'x64'){'E5463ED074E8094C2E6A5F2D048E005CE3FF505B3432A746EE645FE556DD3A6E'}else{'5875E81E9ED250AE50E31DF06B50855607C6BBDF99F51E8C343C53B90677AB80'}
+        if($arch -eq 'x86' -and !(Test-Path -LiteralPath $env:NETSDK_FILE)){
+            $cacheRoot=Join-Path $env:LOCALAPPDATA 'DispositivosEthernet'
+            $cached=Get-ChildItem -Path "$cacheRoot/*/dhnetsdk.dll" -File -ErrorAction SilentlyContinue |
+                Where-Object {(Get-FileHash -LiteralPath $_.FullName).Hash -eq $expected} |
+                Select-Object -First 1
+            if(!$cached){throw "SDK x86 ausente. Confira a instalação do IP Utility ou a cópia local do SDK validado."}
+            $env:NETSDK_FILE=$cached.FullName
+        }
         if((Get-FileHash -LiteralPath $env:NETSDK_FILE).Hash -ne $expected){throw "SDK de origem inválido para $arch"}
         cargo build --release --target $target --locked
         if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar $arch." }
