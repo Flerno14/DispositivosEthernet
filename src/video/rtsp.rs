@@ -11,31 +11,36 @@ use std::{
 };
 use windows_sys::Win32::Security::Cryptography::*;
 
-const SHA: &str = "3256173f3f8bffd7df12227c68adf68025edb1832273a9530688a7bb1ed8edec";
-const FFMPEG_GZ: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/ffmpeg.gz"));
-const SIZE: u64 = 105423872;
+#[cfg(target_arch = "x86")]
+mod media {
+    pub const SHA: &str = "44f186a9ba8d2a36179ff45d7a56591f9ddbca3729c6e551c3a4964accb6d864";
+    pub const SIZE: u64 = 115594254;
+    pub const VERSION: &str = "8.1.4-41 · x86";
+    pub const DIRECTORY: &str = "8.1.4-41-ffe6cbcbb3-x86";
+    pub const FFMPEG_GZ: &[u8] =
+        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/ffmpeg-x86.gz"));
+}
+#[cfg(target_arch = "x86_64")]
+mod media {
+    pub const SHA: &str = "3256173f3f8bffd7df12227c68adf68025edb1832273a9530688a7bb1ed8edec";
+    pub const SIZE: u64 = 105423872;
+    pub const VERSION: &str = "9.0.2 · x64";
+    pub const DIRECTORY: &str = "9.0.2";
+    pub const FFMPEG_GZ: &[u8] =
+        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/ffmpeg-x64.gz"));
+}
+use media::*;
 const MISSING:&str="Não foi possível acessar o FFmpeg no perfil local. Verifique espaço, permissões e notificações de segurança.";
 const INTERRUPTED: &str =
     "Sem vídeo RTSP. Confira acesso, canal, perfil, porta e caminho da câmera.";
 
 fn executable() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA")
-        .map(|p| PathBuf::from(p).join(r"DispositivosEthernet\video\9.0.2\ffmpeg.exe"))
-}
-fn supported() -> bool {
-    #[cfg(target_pointer_width = "32")]
-    {
-        #[link(name = "kernel32")]
-        extern "system" {
-            fn IsWow64Process(process: isize, wow: *mut i32) -> i32;
-        }
-        let mut wow = 0;
-        unsafe { IsWow64Process(-1, &mut wow) != 0 && wow != 0 }
-    }
-    #[cfg(target_pointer_width = "64")]
-    {
-        true
-    }
+    std::env::var_os("LOCALAPPDATA").map(|p| {
+        PathBuf::from(p)
+            .join(r"DispositivosEthernet\video")
+            .join(DIRECTORY)
+            .join("ffmpeg.exe")
+    })
 }
 fn validated(path: &std::path::Path) -> Result<File, String> {
     let mut file = OpenOptions::new()
@@ -92,16 +97,13 @@ fn provision(path: &std::path::Path) -> Result<(), String> {
     result
 }
 fn prepare() -> Result<PathBuf, String> {
-    if !supported() {
-        return Err("O RTSP exige Windows de 64 bits. Use o vídeo CGI.".into());
-    }
     let path = executable().ok_or(MISSING)?;
     provision(&path)?;
     Ok(path)
 }
 pub(crate) fn diagnosis() -> String {
     match prepare() {
-        Ok(_) => "9.0.2 · incorporado · SHA-256 validado".into(),
+        Ok(_) => format!("{VERSION} · incorporado · SHA-256 validado"),
         Err(e) => e,
     }
 }
@@ -134,7 +136,7 @@ pub(super) fn preparation_ui(ui: &mut egui::Ui) {
         }
         Preparation::Done(Err(e)) => {
             ui.colored_label(NEW_DEVICE, e);
-            if supported() && ui.button("Verificar novamente").clicked() {
+            if ui.button("Verificar novamente").clicked() {
                 *status = Preparation::Idle;
                 ui.ctx().request_repaint();
             }
