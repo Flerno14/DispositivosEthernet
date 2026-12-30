@@ -1,6 +1,6 @@
 [package]
 name = "ethernet"
-version = "6.15.6"
+version = "6.15.7"
 edition = "2021"
 
 [dependencies]

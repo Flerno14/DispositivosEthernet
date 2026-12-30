@@ -1135,6 +1135,44 @@ mod tests {
         assert!(a.retry_password.is_empty());
     }
     #[test]
+    fn sdk_network_rejects_ambiguous_or_missing_identity() {
+        let mut app = setup();
+        app.links.push(Link {
+            id: "test".into(),
+            ip: "192.0.2.3".into(),
+            up: true,
+            ..Default::default()
+        });
+        app.devices[0].info.insert("serial".into(), "SIM".into());
+        assert!(!app.sdk_interface_available());
+        app.devices[0].outside = true;
+        assert!(app.sdk_interface_available());
+        app.devices[0]
+            .info
+            .insert("initialization".into(), "new".into());
+        assert!(!app.sdk_interface_available());
+        app.devices[0]
+            .info
+            .insert("initialization".into(), "ready".into());
+        app.devices[0]
+            .info
+            .insert("inventory_issue".into(), "duplicate".into());
+        assert!(!app.sdk_interface_available());
+        app.devices[0].info.remove("inventory_issue");
+        app.devices[0].source = "Cache ARP".into();
+        assert!(!app.sdk_interface_available());
+        app.devices[0].source = "SDK".into();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.bridge.tx = tx;
+        app.user = "test".into();
+        app.password = "sample".into();
+        app.request("web_ports");
+        let r = rx.try_recv().unwrap();
+        assert_eq!(r["op"], "ports");
+        assert!(r["sdkNetwork"].is_null());
+        assert_eq!(r["mode"], "web");
+    }
+    #[test]
     fn sdk_network_review_send_and_readback() {
         let mut app = setup();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -1147,17 +1185,24 @@ mod tests {
         });
         app.devices[0].info.insert("serial".into(), "SIM".into());
         app.devices[0].outside = true;
-        app.user = "test".into();
-        app.password = "sample".into();
-        app.request("sdk_ports");
+        app.user.clear();
+        app.password.clear();
+        assert!(app.sdk_interface_available());
+        app.request("ports");
         let request = rx.try_recv().unwrap();
         assert_eq!(request["op"], "ports");
         assert_eq!(request["sdkNetwork"], true);
+        assert!(request["user"].is_null());
         assert!(request["password"].is_null());
         let mac = app.devices[0].mac.clone();
         app.accept_reply(Reply{op:"ports".into(),result:Ok(json!([{"token":"sdk:test","mac":mac,"label":"SDK","address":"10.0.0.11","prefix":24,"gateway":"10.0.0.1","dhcp":false,"multiple":false}]))}).unwrap();
+        assert!(app.edit_access);
         app.gateway = "192.0.2.1".into();
         app.address = "192.0.2.8".into();
+        app.request("apply");
+        assert!(rx.try_recv().is_err());
+        app.user = "test".into();
+        app.password = "sample".into();
         let mut cached = device(1, 8);
         cached.ip = app.address.clone();
         cached.source = "Cache ARP".into();

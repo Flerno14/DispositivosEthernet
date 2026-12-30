@@ -1,6 +1,9 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.15.6 • Windows
+Versão 6.15.7 • Windows
+
+Rede após inicialização
+Em Descoberta, atualize a busca local e selecione a câmera pelo MAC. Em Configuração, mantenha Painel web e use Ler interfaces · SDK quando a câmera estiver fora da sub-rede. A leitura confirma o equipamento por MAC e série sem enviar credenciais. Informe usuário e senha atuais para revisar e aplicar um novo IPv4 fixo. Ler via CGI requer acesso ao painel web. Um favorito sozinho não confirma a presença da câmera.
 
 Aparência e escala
 A área interna mantém o tema claro, a seleção verde e os botões brancos do notebook, inclusive no Windows Server via RDP. O Windows controla a barra de título externa.

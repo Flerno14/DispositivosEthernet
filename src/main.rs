@@ -453,8 +453,26 @@ impl App {
         }
         Some((d, old))
     }
+    fn sdk_interface_available(&self) -> bool {
+        self.web
+            && self.connection().usable()
+            && self
+                .chosen
+                .and_then(|i| self.devices.get(i))
+                .is_some_and(|d| {
+                    d.outside
+                        && !d.blocked()
+                        && d.detail("initialization") != "new"
+                        && !matches!(d.source.as_str(), "Cache ARP" | "Resposta ICMP" | "")
+                        && !d.detail("serial").trim().is_empty()
+                        && favorites::normalized_mac(&d.mac).is_some()
+                        && d.web == self.url
+                        && batch::valid_url(d, &d.web)
+                })
+    }
     fn request(&mut self, op: &str) {
-        let sdk_ports = op == "sdk_ports";
+        let sdk_ports = op == "sdk_ports" || (op == "ports" && self.sdk_interface_available());
+        let op = if op == "web_ports" { "ports" } else { op };
         let op = if sdk_ports { "ports" } else { op };
         if self.busy == "scan" || (op == "scan" && !self.busy.is_empty()) {
             return;
@@ -643,7 +661,7 @@ impl App {
                 req["includeLocal"] = json!(self.include_local);
             }
         }
-        if op == "ports" || op == "apply" || op == "model" {
+        if !sdk_ports && matches!(op, "ports" | "apply" | "model") {
             req["user"] = json!(self.user);
             req["password"] = json!(self.password);
         }
@@ -651,13 +669,9 @@ impl App {
             let Some(d) = self.chosen.and_then(|i| self.devices.get(i)) else {
                 return;
             };
-            if !self.web
-                || d.blocked()
-                || d.web != self.url
-                || !batch::valid_url(d, &d.web)
-                || d.detail("serial").is_empty()
-                || favorites::normalized_mac(&d.mac).is_none()
-            {
+            if !self.sdk_interface_available() {
+                self.error = true;
+                self.status = "Atualize a busca local e confira a identidade da câmera.".into();
                 return;
             }
             req["sdkNetwork"] = json!(true);
@@ -1097,7 +1111,7 @@ impl App {
                     0 => "O equipamento não informou interfaces IPv4.",
                     1 => {
                         self.select_port(0);
-                        "Confira os parâmetros antes de aplicar."
+                        if self.ports[0].token.starts_with("sdk:"){self.edit_access=self.user.trim().is_empty()||self.password.is_empty();"Rede lida pelo SDK. Informe o acesso atual da câmera para aplicar o novo IP."}else{"Confira os parâmetros antes de aplicar."}
                     }
                     _ => "Selecione a interface do equipamento.",
                 }
@@ -1952,55 +1966,49 @@ impl App {
                 &mut self.user,
                 &mut self.password,
             );
-            if changed {
+            if changed && !self.ports.iter().any(|p| p.token.starts_with("sdk:")) {
                 self.clear_ports();
             }
-            if self.web
-                && self
+            let sdk = self.sdk_interface_available();
+            if self.web {
+                if let Some(d) = self
                     .chosen
                     .and_then(|i| self.devices.get(i))
-                    .is_some_and(|d| d.outside && !d.blocked())
-            {
-                caption(ui,"Fora da sub-rede · use o SDK para trazer a câmera à rede desta placa. A leitura local não valida a senha.");
-                let valid = self
-                    .chosen
-                    .and_then(|i| self.devices.get(i))
-                    .is_some_and(|d| {
-                        d.detail("initialization") != "new"
-                            && !d.detail("serial").is_empty()
-                            && favorites::normalized_mac(&d.mac).is_some()
-                            && batch::valid_url(d, &d.web)
-                            && self.url == d.web
-                    });
-                if !valid {
+                    .filter(|d| d.outside && !d.blocked())
+                {
                     caption(
                         ui,
-                        "Inicialize a câmera e atualize a busca local para conferir MAC e série.",
+                        if sdk {
+                            "Fora da sub-rede. O SDK lê o IP, a máscara e o gateway sem senha. Informe o acesso atual para aplicar alterações."
+                        } else if d.detail("initialization") == "new" {
+                            "Após inicializar a câmera, atualize a busca local para confirmar o estado."
+                        } else {
+                            "Fora da sub-rede. Atualize a busca local para confirmar MAC e série. O CGI requer acesso ao painel web."
+                        },
                     );
-                }
-                if ui
-                    .add_enabled(
-                        valid
-                            && self.connection().usable()
-                            && self.busy.is_empty()
-                            && !self.user.trim().is_empty()
-                            && !self.password.is_empty(),
-                        egui::Button::new("Ler pelo SDK · IP fixo"),
-                    )
-                    .clicked()
-                {
-                    self.request("sdk_ports");
                 }
             }
             ui.horizontal_wrapped(|ui| {
+                let direct = self.connection().usable()
+                    && !self.url.trim().is_empty()
+                    && !self.user.trim().is_empty();
                 if primary(
                     ui,
-                    "Ler interfaces",
-                    self.connection().usable()
-                        && !self.url.trim().is_empty()
-                        && !self.user.trim().is_empty(),
+                    if sdk {
+                        "Ler interfaces · SDK"
+                    } else {
+                        "Ler interfaces"
+                    },
+                    sdk || direct,
                 ) {
                     self.request("ports");
+                }
+                if sdk
+                    && ui
+                        .add_enabled(direct, egui::Button::new("Ler via CGI"))
+                        .clicked()
+                {
+                    self.request("web_ports");
                 }
                 if ui
                     .add_enabled(

@@ -94,6 +94,8 @@ public static class Engine {
             return CameraInit.ReturnStatus(r,link,endpoint);
         }
         if(r.op=="apply")r.CheckDestination();
+        // Read-only local SDK discovery validates MAC and serial. Writes still require credentials.
+        if(r.sdkNetwork && r.op=="ports")return CameraInit.NetworkByMac(r,link,endpoint);
         if (String.IsNullOrWhiteSpace(r.user)) throw new Exception("Informe o usuário do equipamento.");
         if (r.op=="video"){
             if(endpoint.Host!=r.previous || endpoint.Scheme!="http" && endpoint.Scheme!="https")
@@ -134,7 +136,6 @@ public static class Engine {
             if(string.IsNullOrWhiteSpace(model))throw new Exception("O equipamento não informou o modelo neste protocolo.");
             return new {ip=endpoint.Host,model=new string(model.Where(c=>!Char.IsControl(c)).Take(120).ToArray()).Trim()};
         }
-        if(r.sdkNetwork && r.op=="ports")return CameraInit.NetworkByMac(r,link,endpoint);
         if (r.op=="ports") {
             IEnumerable<Port> ports;
             if (r.mode=="web") ports=WebCamera.ReadPorts(link.IP,endpoint,account);
