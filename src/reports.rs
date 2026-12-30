@@ -21,8 +21,52 @@ pub(super) fn csv(rows: &[Row]) -> (String, usize) {
     }
     (out, rows.len())
 }
+pub(super) type Timeline = Vec<[String; 2]>;
+pub(super) fn timeline_ui(ui: &mut egui::Ui, events: &Timeline) {
+    if events.is_empty() {
+        return;
+    }
+    egui::CollapsingHeader::new(format!("Linha do tempo ({})", events.len())).show(ui, |ui| {
+        for [when, event] in events {
+            ui.horizontal_wrapped(|ui| {
+                ui.monospace(when);
+                ui.label(event);
+            });
+        }
+    });
+}
+fn matches_row(row: &Row, client: &str, query: &str) -> bool {
+    (client.is_empty() || row[10] == client)
+        && (query.is_empty()
+            || [2, 3, 4, 5, 9]
+                .iter()
+                .any(|i| row[*i].to_lowercase().contains(query)))
+}
+#[test]
+fn legacy_timeline_and_equipment_filters() {
+    let mut row: Row = Default::default();
+    row[10] = "Cliente X".into();
+    row[5] = "Ser123".into();
+    row[7] = "Sem confirmação".into();
+    let r: Report =
+        serde_json::from_value(json!({"created":"ontem","updated":1,"finished":true,"rows":[row]}))
+            .unwrap();
+    assert!(r.timelines.is_empty());
+    assert!(matches_row(&r.rows[0], "Cliente X", "ser123"));
+    assert!(!matches_row(&r.rows[0], "Cliente Y", "ser123"));
+    assert!(!matches_row(&r.rows[0], "", "ausente"));
+    assert!(pending(&r.rows[0][7]) && !pending("Concluída"));
+}
+fn pending(status: &str) -> bool {
+    matches!(
+        status,
+        "Sem confirmação" | "Pedido aceito" | "Falha" | "Cancelada" | "Não enviada"
+    )
+}
 #[derive(Deserialize, serde::Serialize)]
 struct Report {
+    #[serde(default)]
+    timelines: Vec<Timeline>,
     created: String,
     updated: u64,
     finished: bool,
@@ -60,6 +104,7 @@ impl Journal {
         slot: &mut Option<Self>,
         root: Option<&Path>,
         rows: Vec<Row>,
+        timelines: Vec<Timeline>,
         finished: bool,
     ) -> io::Result<()> {
         let Some(root) = root else {
@@ -90,6 +135,7 @@ impl Journal {
             &s.path,
             &Report {
                 created: s.created.clone(),
+                timelines,
                 updated: clock().as_secs(),
                 finished,
                 rows,
@@ -111,10 +157,13 @@ pub(super) struct Archive {
     days: u32,
     draft: u32,
     confirm_days: bool,
+    pending_only: bool,
+    query: String,
     warning: String,
     loaded: bool,
 }
 impl Report {
+    #[cfg(test)]
     fn filtered(&self, client: &str) -> Vec<Row> {
         self.rows
             .iter()
@@ -305,6 +354,26 @@ impl Archive {
                     ui.selectable_value(&mut self.client, c.to_owned(), c);
                 }
             });
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.query)
+                        .hint_text("IP, MAC, modelo, série ou apelido")
+                        .desired_width(260.),
+                )
+                .changed()
+            {
+                self.remove = false;
+            }
+            if ui.button("Limpar filtros do lote").clicked() {
+                self.query.clear();
+                self.client.clear();
+                self.pending_only = false;
+                self.remove = false;
+            }
+        });
+        let query = self.query.trim().to_lowercase();
+        let mut found = false;
         egui::ScrollArea::vertical()
             .id_salt("journal")
             .max_height(156.)
@@ -313,11 +382,12 @@ impl Archive {
                     let n = r
                         .rows
                         .iter()
-                        .filter(|row| self.client.is_empty() || row[10] == self.client)
+                        .filter(|row| matches_row(row, &self.client, &query))
                         .count();
                     if n == 0 {
                         continue;
                     }
+                    found = true;
                     let status = if r.finished {
                         "Finalizado"
                     } else if *active {
@@ -336,33 +406,77 @@ impl Archive {
                         .clicked()
                     {
                         self.selected = Some(path.clone());
+                        self.pending_only = false;
                         self.remove = false;
                     }
                 }
             });
+        if !found {
+            caption(ui, "Nenhum lote corresponde aos filtros.");
+            return None;
+        }
         let Some(path) = self.selected.clone() else {
             return None;
         };
         let (_, r, active) = self.entries.iter().find(|e| e.0 == path)?;
-        let rows = r.filtered(&self.client);
-        if rows.is_empty() {
+        let visible: Vec<_> = r
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| matches_row(row, &self.client, &query))
+            .collect();
+        if visible.is_empty() {
             return None;
         }
+        let count = visible.iter().filter(|(_, row)| pending(&row[7])).count();
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(
+                &mut self.pending_only,
+                false,
+                format!("Todos ({})", visible.len()),
+            );
+            ui.selectable_value(
+                &mut self.pending_only,
+                true,
+                format!("Pendências ({count})"),
+            );
+        });
+        let shown: Vec<_> = visible
+            .into_iter()
+            .filter(|(_, row)| !self.pending_only || pending(&row[7]))
+            .collect();
+        if shown.is_empty() {
+            caption(ui, "Sem pendências nesta seleção.");
+            return None;
+        }
+        let rows: Vec<Row> = shown.iter().map(|(_, row)| (*row).clone()).collect();
         if !r.finished && !active {
             ui.colored_label(NEW_DEVICE,"Lote interrompido. Confira os itens sem confirmação. Uma nova operação exige revisão na Central.");
         }
         egui::ScrollArea::vertical()
-            .id_salt("journal_rows")
+            .id_salt((
+                "journal_rows",
+                &path,
+                self.pending_only,
+                &query,
+                &self.client,
+            ))
             .max_height(205.)
             .show(ui, |ui| {
-                for row in &rows {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.monospace(&row[2]);
-                        ui.label(&row[3]);
-                        ui.label(&row[9]);
-                        ui.label(&row[10]);
-                        ui.strong(&row[7]);
-                        caption(ui, &row[8]);
+                for &(index, row) in &shown {
+                    ui.push_id((&path, index), |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.monospace(&row[2]);
+                            ui.label(&row[3]);
+                            ui.label(&row[9]);
+                            ui.label(&row[10]);
+                            ui.strong(&row[7]);
+                            caption(ui, &row[8]);
+                        });
+                        if let Some(events) = r.timelines.get(index) {
+                            timeline_ui(ui, events);
+                        }
+                        ui.separator();
                     });
                 }
             });
@@ -370,12 +484,31 @@ impl Archive {
             if primary(ui, "Exportar seleção · CSV", true) {
                 export = Some(csv(&rows));
             }
+            if shown
+                .iter()
+                .any(|(i, _)| r.timelines.get(*i).is_some_and(|t| !t.is_empty()))
+                && ui.button("Exportar eventos · CSV").clicked()
+            {
+                let mut events = Vec::new();
+                for &(index, row) in &shown {
+                    if let Some(steps) = r.timelines.get(index) {
+                        for [when, event] in steps {
+                            let mut entry = row.clone();
+                            entry[0] = when.clone();
+                            entry[7] = event.clone();
+                            entry[8].clear();
+                            events.push(entry);
+                        }
+                    }
+                }
+                export = Some(csv(&events));
+            }
             if !active && ui.button("Excluir lote").clicked() {
                 self.remove = true;
             }
         });
         if self.remove {
-            ui.label("Excluir o relatório inteiro, incluindo clientes fora do filtro?");
+            ui.label("Excluir o relatório inteiro, incluindo equipamentos fora dos filtros?");
             if ui.button("Confirmar exclusão do lote").clicked() && self.delete(&path).is_err() {
                 self.warning = "Relatório em uso ou indisponível.".into();
             }
@@ -403,9 +536,16 @@ fn reopen_filter_expire_and_delete() {
     };
     let rows = vec![row("Cliente A", "Concluída"), row("Cliente B", "Aprovada")];
     let mut slot = None;
-    Journal::write(&mut slot, Some(&root), rows.clone(), true).unwrap();
+    Journal::write(
+        &mut slot,
+        Some(&root),
+        rows.clone(),
+        vec![vec![["10:00".into(), "Aprovada".into()]]],
+        true,
+    )
+    .unwrap();
     std::thread::sleep(Duration::from_millis(3));
-    Journal::write(&mut slot, Some(&root), rows.clone(), false).unwrap();
+    Journal::write(&mut slot, Some(&root), rows.clone(), vec![], false).unwrap();
     let mut open = Archive::open(Some(&path));
     open.refresh();
     assert_eq!(open.entries.len(), 2);
@@ -419,6 +559,9 @@ fn reopen_filter_expire_and_delete() {
         assert!(!*locked);
         if !r.finished {
             assert_eq!(r.rows[1][7], "Não enviada");
+            assert!(pending(&r.rows[1][7]));
+        } else {
+            assert_eq!(r.timelines[0][0][1], "Aprovada");
         }
         let (data, n) = csv(&r.filtered("Cliente A"));
         assert_eq!(n, 1);

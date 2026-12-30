@@ -79,6 +79,7 @@ impl Status {
 }
 #[derive(Default)]
 struct Item {
+    timeline: reports::Timeline,
     onvif: bool,
     index: usize,
     status: Status,
@@ -92,6 +93,9 @@ struct Item {
     password: String,
 }
 impl Item {
+    fn trace(&mut self, event: &'static str) {
+        self.timeline.push([activity::now(), event.into()]);
+    }
     fn clear_login(&mut self) {
         self.password = String::new();
         self.user.clear();
@@ -123,6 +127,7 @@ pub(super) struct Batch {
     saw_offline: bool,
     pause_clock: bool,
     attention_only: bool,
+    marked_only: bool,
 }
 fn valid_url(d: &Device, address: &str) -> bool {
     ["http://", "https://"].iter().any(|s| {
@@ -150,6 +155,32 @@ fn blocked(d: &Device) -> Option<&'static str> {
     }
 }
 impl Batch {
+    fn keep_visible(&mut self, rows: &[usize]) {
+        let visible: HashSet<_> = rows.iter().copied().collect();
+        self.marked.retain(|i| visible.contains(i));
+        if self.marked.is_empty() {
+            self.marked_only = false;
+        }
+    }
+    fn review_failures(&self, devices: &[Device]) -> Self {
+        let marked: HashSet<_> = self
+            .items
+            .iter()
+            .filter(|i| matches!(i.status, Status::Failed | Status::Stopped))
+            .filter(|i| {
+                devices.get(i.index).is_some_and(|d| {
+                    blocked(d).is_none() && !different_serial(&i.serial, d.detail("serial"))
+                })
+            })
+            .map(|i| i.index)
+            .collect();
+        Self {
+            operation: self.operation,
+            marked_only: !marked.is_empty(),
+            marked,
+            ..Default::default()
+        }
+    }
     pub(super) fn review_position(&self) -> (u8, usize) {
         (self.stage as u8, self.cursor)
     }
@@ -205,18 +236,24 @@ impl Batch {
     ) -> Result<(), String> {
         let rows = self.rows(devices);
         archive.changed();
-        reports::Journal::write(&mut self.journal, archive.root.as_deref(), rows, finished).map_err(
-            |_| {
-                "Não foi possível salvar o relatório do lote. Confira o armazenamento local."
-                    .to_string()
-            },
+        reports::Journal::write(
+            &mut self.journal,
+            archive.root.as_deref(),
+            rows,
+            self.items.iter().map(|i| i.timeline.clone()).collect(),
+            finished,
         )
+        .map_err(|_| {
+            "Não foi possível salvar o relatório do lote. Confira o armazenamento local."
+                .to_string()
+        })
     }
     fn monitor(&mut self, index: usize) {
         let now = Instant::now();
         let offline = self.paused_at == Some(index) && self.saw_offline;
         self.stage = Stage::Running;
         self.paused_at = None;
+        self.items[index].trace("Verificação do retorno iniciada");
         self.items[index].status = Status::Checking;
         self.checking = Some(ReturnCheck {
             index,
@@ -240,9 +277,11 @@ impl Batch {
             if item.status != Status::Checked || item.serial.is_empty() {
                 return;
             }
+            item.trace("Aprovada individualmente");
             item.status = Status::Approved;
         } else {
             item.clear_login();
+            item.trace("Ignorada na revisão");
             item.status = Status::Skipped;
             item.when = activity::now();
             item.reason = "Ignorada na revisão";
@@ -320,6 +359,7 @@ impl App {
         let req = json!({"op":op,"mode":if item.onvif{"onvif"}else{"web"},"adapter":link.id,"local":link.ip,"url":url,"previous":d.ip,"mac":d.mac,"serial":serial,
         "user":item.user.trim(),"password":item.password,"conflicts":self.devices.iter().filter(|d|d.blocked()).map(|d|&d.ip).collect::<Vec<_>>()});
         if !review {
+            item.trace("Execução autorizada · preparando envio");
             item.status = Status::Sent;
             item.when = activity::now();
             b.checkpoint(&self.devices, &mut self.activity.archive, false)?;
@@ -392,6 +432,7 @@ impl App {
                         item.status = Status::Failed;
                         item.note = msg;
                         item.when = activity::now();
+                        item.trace("Falha antes do envio");
                         item.reason = "Comando não enviado";
                     }
                 }
@@ -403,6 +444,7 @@ impl App {
             if item.status == Status::Approved {
                 item.status = Status::Stopped;
                 item.when = activity::now();
+                item.trace("Cancelada antes do envio");
                 item.reason = "Cancelada antes do envio";
             }
         }
@@ -468,6 +510,7 @@ impl App {
         let item = &mut b.items[check.index];
         item.status = if ok { Status::Done } else { Status::Unknown };
         item.when = activity::now();
+        item.trace(note);
         item.reason = note;
         item.note = note.into();
         let ip = &self.devices[item.index].ip;
@@ -510,6 +553,9 @@ impl App {
                 return;
             }
             Some(false) => {
+                if !check.offline {
+                    self.batch.items[check.index].trace("Painel ficou indisponível");
+                }
                 check.offline = true;
                 check.consecutive = 0;
             }
@@ -652,6 +698,13 @@ impl App {
             Ok(()) if b.operation == Operation::Reboot => "Reinício aceito",
             Ok(()) => "Hora confirmada",
         };
+        item.trace(if review && attention {
+            "Falha na consulta de identidade"
+        } else if review {
+            "Identidade consultada"
+        } else {
+            outcome
+        });
         self.activity.record_classified(
             &reply.op,
             format!("Lote · {ip}"),
@@ -806,8 +859,13 @@ impl App {
                     ui.colored_label(Color32::DARK_RED, format!("{conflicts} em conflito"));
                 }
             });
-            self.search_ui(ui);
-            self.organization_filters(ui);
+            if self.batch.marked.is_empty() {
+                self.batch.marked_only = false;
+            }
+            if !self.batch.marked_only {
+                self.search_ui(ui);
+                self.organization_filters(ui);
+            }
             let rows = self.list.rows(&self.devices);
             let selected: Vec<_> = DeviceList {
                 sort: self.list.sort,
@@ -818,24 +876,60 @@ impl App {
             .into_iter()
             .filter(|i| self.batch.marked.contains(i))
             .collect();
+            let hidden = selected.len().saturating_sub(
+                rows.iter()
+                    .filter(|i| self.batch.marked.contains(i))
+                    .count(),
+            );
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Marcar elegíveis do filtro").clicked() {
+                if !self.batch.marked_only
+                    && ui
+                        .button("Marcar elegíveis")
+                        .on_hover_text("Marcar os elegíveis do filtro atual")
+                        .clicked()
+                {
                     self.batch.marked.extend(
                         rows.iter()
                             .copied()
                             .filter(|&i| blocked(&self.devices[i]).is_none()),
                     );
                 }
-                if ui.button("Desmarcar todos").clicked() {
-                    self.batch.marked.clear();
+                if !selected.is_empty() {
+                    let label = if self.batch.marked_only {
+                        "Voltar ao filtro".to_string()
+                    } else {
+                        format!("Ver marcados ({})", selected.len())
+                    };
+                    ui.toggle_value(&mut self.batch.marked_only, label);
                 }
-                if ui
-                    .add_enabled(!selected.is_empty(), egui::Button::new("Exportar marcados"))
-                    .clicked()
+                if hidden > 0
+                    && ui
+                        .button(format!("Desmarcar fora do filtro ({hidden})"))
+                        .clicked()
                 {
-                    self.export_rows(&selected);
+                    self.batch.keep_visible(&rows);
+                }
+                if !selected.is_empty() {
+                    ui.menu_button("Seleção", |ui| {
+                        if ui.button("Desmarcar todos").clicked() {
+                            self.batch.marked.clear();
+                            ui.close_menu();
+                        }
+                        if ui.button("Exportar marcados · CSV").clicked() {
+                            ui.close_menu();
+                            self.export_rows(&selected);
+                        }
+                    });
                 }
             });
+            let rows = if self.batch.marked_only {
+                if hidden > 0 {
+                    caption(ui, "Exibindo também os marcados fora do filtro original.");
+                }
+                selected
+            } else {
+                rows
+            };
             let available = ui.available_width() - 16.;
             if available >= 760. {
                 let title_w = ((available - 264.) * 0.38).min(350.);
@@ -1068,6 +1162,7 @@ impl App {
                             decision = Some(false);
                         }
                         if ui.button("Revisar acesso").clicked() {
+                            item.trace("Revisão de acesso reaberta");
                             item.status = Status::Waiting;
                             item.clear_login();
                             item.serial.clear();
@@ -1174,7 +1269,7 @@ impl App {
                 ui.add(
                     egui::ProgressBar::new(processed as f32 / total as f32)
                         .desired_height(6.)
-                        .fill(GREEN),
+                        .fill(SLATE),
                 );
                 ui.horizontal_wrapped(|ui| {
                     for (label, count) in [
@@ -1232,6 +1327,15 @@ impl App {
                     }
                 }
                 if finished {
+                    let unresolved = b.items.iter().filter(|i| i.status.attention()).count();
+                    if unresolved > 0 {
+                        ui.colored_label(
+                            NEW_DEVICE,
+                            format!("Lote encerrado com pendências · {unresolved} de {total}"),
+                        );
+                    } else {
+                        ui.colored_label(DARK_GREEN, "Lote encerrado sem pendências");
+                    }
                     let (export, new) = ui
                         .horizontal_wrapped(|ui| {
                             (
@@ -1264,6 +1368,18 @@ impl App {
                         format!("Requer atenção ({count})"),
                     );
                 });
+                if count > 0 {
+                    let retry = b.review_failures(&self.devices);
+                    if !retry.marked.is_empty() && ui.button(format!("Separar falhas e cancelamentos ({})",retry.marked.len())).on_hover_text("Voltar à seleção sem enviar comandos. Todas as identidades e aprovações serão solicitadas novamente.").clicked(){
+                        self.batch=retry;
+                        self.status="Nova seleção preparada. Confira e aprove cada equipamento novamente.".into();
+                        self.error=false;
+                        return;
+                    }
+                    if b.count(Status::Unknown) + b.count(Status::Accepted) > 0 {
+                        caption(ui,"Confira os pedidos aceitos ou sem confirmação antes de repetir. Eles ficam fora da nova seleção.");
+                    }
+                }
                 if b.attention_only && count == 0 {
                     caption(ui, "Nenhuma câmera requer atenção.");
                 }
@@ -1286,6 +1402,7 @@ impl App {
                     let color = match item.status {
                         Status::Done | Status::Approved => DARK_GREEN,
                         Status::Failed | Status::Unknown => Color32::DARK_RED,
+                        Status::Accepted | Status::Stopped => NEW_DEVICE,
                         _ => SLATE,
                     };
                     ui.colored_label(color, item.status.label());
@@ -1296,9 +1413,15 @@ impl App {
                 if !item.note.is_empty() {
                     caption(ui, &item.note);
                 }
+                if finished || b.stage == Stage::Paused {
+                    ui.push_id(("trace", n), |ui| reports::timeline_ui(ui, &item.timeline));
+                }
             }
             if let Some(n) = revisit {
+                b.items[n].trace("Decisão anterior revogada");
+                let timeline = std::mem::take(&mut b.items[n].timeline);
                 b.items[n] = Item {
+                    timeline,
                     index: b.items[n].index,
                     ..Default::default()
                 };
@@ -1326,6 +1449,24 @@ impl App {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn selection_is_safe_and_requires_new_approval() {
+        let (mut a, rx) = setup(Operation::Reboot);
+        a.batch.keep_visible(&[0, 2]);
+        assert_eq!(a.batch.marked, HashSet::from([0, 2]));
+        a.prepare_batch();
+        a.batch.items[0].status = Status::Failed;
+        a.batch.items[1].status = Status::Unknown;
+        let retry = a.batch.review_failures(&a.devices);
+        assert_eq!(retry.marked, HashSet::from([0]));
+        assert!(retry.items.is_empty() && retry.marked_only && retry.stage == Stage::Select);
+        a.batch.items[0].status = Status::Accepted;
+        assert!(a.batch.review_failures(&a.devices).marked.is_empty());
+        a.batch = retry;
+        a.prepare_batch();
+        a.start_batch();
+        assert!(rx.try_recv().is_err() && a.batch.stage == Stage::Review);
+    }
     #[test]
     fn unresolved_results() {
         for s in [
@@ -1378,6 +1519,9 @@ mod tests {
         assert!(!text.contains("sample") && !text.contains("synthetic"));
         let v: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["rows"][0][7], "Concluída");
+        assert_eq!(v["timelines"][0][0][1], "Identidade consultada");
+        assert_eq!(v["timelines"][0][1][1], "Aprovada individualmente");
+        assert_eq!(v["timelines"][0][3][1], "Hora confirmada");
         assert_eq!(v["rows"][1][7], "Em execução");
         assert_eq!(v["rows"][2][7], "Aprovada");
         let (mut reopened, requests) = setup(Operation::Clock);
