@@ -137,7 +137,7 @@ fn alert(msg: &str) {
 }
 
 // A prova usa a interface real com canais desconectados e sem abrir o inventário.
-// A imagem é lida na memória e descartada, sem capturar o desktop.
+// Somente --teste-grafico --amostra salva a janela sintética. Nunca captura o desktop.
 struct Probe {
     app: App,
     start: Instant,
@@ -146,15 +146,50 @@ struct Probe {
 }
 impl eframe::App for Probe {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.app.last_poll = Instant::now();
+        self.app.status = "Prévia da interface · dados de demonstração".into();
         eframe::App::update(&mut self.app, ctx, frame);
         self.frames += 1;
-        if self.frames == 3 {
+        let sample = std::env::args_os().any(|a| a == "--amostra");
+        if sample && self.frames == 2 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
+        if self.frames >= (if sample { 14 } else { 5 }) && self.frames % 3 == 2 {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         }
+        let style = ctx.style();
         let valid = ctx.input(|i| {
             i.events.iter().any(|event| {
                 if let egui::Event::Screenshot { image, .. } = event {
-                    return image.pixels.len() > 10000
+                    if image.width() < 100
+                        || image.height() < 100
+                        || image[(image.width() - 8, image.height() - 8)].g() < 120
+                    {
+                        return false;
+                    }
+                    if sample {
+                        if let Ok(file) = fs::OpenOptions::new()
+                            .create_new(true)
+                            .write(true)
+                            .open("amostra-6156.jpg")
+                        {
+                            let rgb = image
+                                .pixels
+                                .iter()
+                                .flat_map(|c| [c.r(), c.g(), c.b()])
+                                .collect::<Vec<_>>();
+                            let _ = image::codecs::jpeg::JpegEncoder::new_with_quality(file, 95)
+                                .encode(
+                                    &rgb,
+                                    image.width() as u32,
+                                    image.height() as u32,
+                                    image::ExtendedColorType::Rgb8,
+                                );
+                        }
+                    }
+                    return style.visuals.selection.bg_fill == super::SELECT
+                        && style.spacing.interact_size.y == 32.
+                        && image.pixels.len() > 10000
                         && image
                             .pixels
                             .iter()
@@ -196,6 +231,9 @@ pub(super) fn launch() {
         let captured = painted.clone();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut options = super::window_options();
+            if test && has("--amostra") {
+                options.viewport = options.viewport.with_maximized(true);
+            }
             select(&mut options, mode, simulate);
             eframe::run_native(
                 "Dispositivos Ethernet",
@@ -210,9 +248,18 @@ pub(super) fn launch() {
                     initialized.store(true, Ordering::Relaxed);
                     if test {
                         navigation::style(&cc.egui_ctx);
-                        let app = App::with_bridge(Bridge {
+                        let mut app = App::with_bridge(Bridge {
                             tx: std::sync::mpsc::channel().0,
                             rx: std::sync::mpsc::channel().1,
+                        });
+                        app.last_poll = Instant::now();
+                        app.links.push(super::Link {
+                            id: "demo".into(),
+                            name: "Ethernet".into(),
+                            description: "Interface de demonstração".into(),
+                            ip: "192.0.2.10".into(),
+                            up: true,
+                            wireless: false,
                         });
                         Ok(Box::new(Probe {
                             app,

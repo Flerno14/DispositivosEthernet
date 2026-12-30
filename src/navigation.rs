@@ -11,7 +11,9 @@ const PAGES: [(Page, &str); 7] = [
 ];
 
 pub(super) fn style(ctx: &egui::Context) {
-    let mut s = (*ctx.style()).clone();
+    ctx.set_theme(egui::Theme::Light);
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
+    let mut s = egui::Style::default();
     s.visuals = egui::Visuals::light();
     let v = &mut s.visuals;
     v.override_text_color = Some(INK);
@@ -47,7 +49,9 @@ pub(super) fn style(ctx: &egui::Context) {
         .insert(egui::TextStyle::Button, egui::FontId::proportional(14.));
     s.text_styles
         .insert(egui::TextStyle::Heading, egui::FontId::proportional(19.));
-    ctx.set_style(s);
+    let s = std::sync::Arc::new(s);
+    ctx.set_style_of(egui::Theme::Dark, s.clone());
+    ctx.set_style_of(egui::Theme::Light, s);
 }
 
 impl App {
@@ -66,7 +70,8 @@ impl App {
         }
     }
     pub(super) fn navigation(&mut self, ctx: &egui::Context) {
-        let wide = ctx.screen_rect().width() >= 1040.;
+        let wide = ctx.screen_rect().width() >= 1100.;
+        let compact = ctx.screen_rect().width() < 640.;
         egui::TopBottomPanel::top("header")
             .frame(
                 egui::Frame::new()
@@ -95,10 +100,14 @@ impl App {
                         );
                     }
                     ui.label(
-                        RichText::new("Dispositivos Ethernet")
-                            .color(Color32::WHITE)
-                            .size(18.)
-                            .strong(),
+                        RichText::new(if compact {
+                            "Dispositivos"
+                        } else {
+                            "Dispositivos Ethernet"
+                        })
+                        .color(Color32::WHITE)
+                        .size(18.)
+                        .strong(),
                     );
                     let mut next = self.page;
                     ui.add_enabled_ui(
@@ -135,7 +144,8 @@ impl App {
                                 ui.add_space(6.);
                                 let label = PAGES.iter().find(|(p, _)| *p == next).unwrap().1;
                                 egui::ComboBox::from_id_salt("navigation")
-                                    .width(185.)
+                                    .width(if compact { 145. } else { 185. })
+                                    .truncate()
                                     .selected_text(format!("Menu  ·  {label}"))
                                     .show_ui(ui, |ui| {
                                         for (page, label) in PAGES {
@@ -146,17 +156,21 @@ impl App {
                         },
                     );
                     self.navigate(next);
-                    if ui.available_width() > 110. {
+                    let show_version = ui.available_width() > 255.;
+                    {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{}  ·  {} bits",
-                                    env!("CARGO_PKG_VERSION"),
-                                    usize::BITS
-                                ))
-                                .size(12.)
-                                .color(Color32::from_gray(215)),
-                            );
+                            self.display.menu(ui);
+                            if show_version {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}  ·  {} bits",
+                                        env!("CARGO_PKG_VERSION"),
+                                        usize::BITS
+                                    ))
+                                    .size(12.)
+                                    .color(Color32::from_gray(215)),
+                                );
+                            }
                         });
                     }
                 });

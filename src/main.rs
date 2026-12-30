@@ -5,6 +5,7 @@ mod bridge;
 mod credentials;
 mod csv_dialog;
 mod device_list;
+mod display;
 mod favorites;
 mod firewall;
 mod inventory;
@@ -159,6 +160,7 @@ enum Page {
 }
 
 struct App {
+    display: display::Scale,
     firewall: firewall::Panel,
     review: review::Review,
     profiles: profiles::Profiles,
@@ -227,6 +229,7 @@ impl App {
         navigation::style(&cc.egui_ctx);
         let control = bridge::ScanControl::default();
         let mut app = Self::with_bridge(Bridge::new(control.clone()));
+        app.display = display::Scale::load();
         app.firewall.enabled = true;
         app.scan_control = control;
         app.activity = activity::Activity::open();
@@ -237,6 +240,7 @@ impl App {
     }
     fn with_bridge(bridge: Bridge) -> Self {
         Self {
+            display: Default::default(),
             firewall: Default::default(),
             scan_control: Default::default(),
             scan_start: Instant::now(),
@@ -2464,6 +2468,7 @@ impl eframe::App for App {
         }
     }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.display.update(ctx, frame);
         self.firewall.tick(ctx, self.connection());
         // Open on the UI thread, after the click and before rendering the next frame.
         if self.busy == "export_csv" {

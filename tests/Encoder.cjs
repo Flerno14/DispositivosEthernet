@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 
 async function test(arch) {
-  const file = path.join(__dirname, "../pacote/DispositivosEthernet-6.15.5-"+arch+".exe");
+  const file = path.join(__dirname, "../pacote/DispositivosEthernet-6.15.6-"+arch+".exe");
   const proc = spawn(file,["--rede"],{windowsHide:true});
   const lines = createInterface({input:proc.stdout})[Symbol.asyncIterator]();
   const ask = async q => {

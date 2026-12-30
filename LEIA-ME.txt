@@ -1,6 +1,12 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.15.5 • Windows
+Versão 6.15.6 • Windows
+
+Aparência e escala
+A área interna mantém o tema claro, a seleção verde e os botões brancos do notebook, inclusive no Windows Server via RDP. O Windows controla a barra de título externa.
+No canto superior direito, abra Escala. Automática usa 125% como referência e respeita escalas maiores do monitor. Escolha 100%, 125%, 150% ou 175% para fixar a escala. A porcentagem considera a escala do Windows e não a multiplica novamente. Se a janela for pequena, a ampliação fica limitada até que haja espaço para os controles.
+Ctrl + e Ctrl - mudam a escala. Ctrl 0 volta ao automático. A preferência fica em %LOCALAPPDATA%\DispositivosEthernet\escala.txt, por usuário e compartilhada entre x86 e x64.
+Ao substituir a versão do aplicativo, confira em Descoberta a permissão do firewall para o novo caminho do executável.
 
 Firewall do Windows e descoberta
 Na aba Descoberta, selecione a interface e abra Firewall do Windows junto ao botão de busca. Em janelas estreitas, procure também em Editar busca. A consulta automática ocorre em segundo plano ao selecionar uma conexão e ao iniciar buscas. A leitura requer Windows PowerShell e os módulos NetSecurity, NetTCPIP e NetConnection. Bloqueios, regras antigas e indícios de cache merecem revisão. O cache, por si só, não confirma um descarte.
