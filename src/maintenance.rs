@@ -741,6 +741,15 @@ impl App {
         self.review.evidence(ui, d);
         let init = d.detail("initialization");
         if self.maintenance.is_menu(init) {
+            if ui
+                .add_enabled(
+                    self.busy.is_empty(),
+                    egui::Button::new("Consultar eventos e reinício automático"),
+                )
+                .clicked()
+            {
+                self.health = Some(health::Check::events(d.clone()));
+            }
             if let Some(action) = operation_menu(ui, init) {
                 self.maintenance = Form::selected(action);
             }

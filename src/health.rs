@@ -8,6 +8,7 @@ enum Stage {
 }
 
 pub(super) struct Check {
+    timeline: Option<timeline::Timeline>,
     device: Device,
     stage: Stage,
     user: String,
@@ -33,6 +34,7 @@ pub(super) fn match_device<'a>(devices: &'a [Device], mac: &str, sn: &str) -> Op
 impl Check {
     pub(super) fn new(device: Device) -> Self {
         Self {
+            timeline: None,
             device,
             stage: Stage::Form,
             user: String::new(),
@@ -42,6 +44,19 @@ impl Check {
             rows: vec![],
             ok: false,
             start: Instant::now(),
+        }
+    }
+    pub(super) fn events(device: Device) -> Self {
+        Self {
+            timeline: Some(timeline::Timeline::new()),
+            ..Self::new(device)
+        }
+    }
+    fn query(&self) -> &'static str {
+        if self.timeline.is_some() {
+            "timeline"
+        } else {
+            "media_check"
         }
     }
     pub(super) fn running(&self) -> bool {
@@ -65,7 +80,7 @@ impl Check {
     }
     fn accept(&mut self, reply: Reply) -> Option<Value> {
         let net = self.stage == Stage::Network;
-        if !self.running() || reply.op != if net { "return_status" } else { "media_check" } {
+        if !self.running() || reply.op != if net { "return_status" } else { self.query() } {
             return None;
         }
         let services_ok = self.ok;
@@ -121,11 +136,21 @@ impl Check {
             }
             self.ok = !missing;
             self.stage = Stage::Media;
-            return Some(restart::media_request(
+            let mut req = restart::media_request(
                 self.probe.take(),
                 std::mem::take(&mut self.user),
                 std::mem::take(&mut self.password),
-            ));
+            );
+            if let Some(t) = &self.timeline {
+                req["op"] = json!("timeline");
+                req["eventHours"] = json!(t.hours);
+                req["allEvents"] = json!(t.all);
+            }
+            return Some(req);
+        }
+        if let Some(t) = &mut self.timeline {
+            self.ok = t.load(data, &mut self.rows);
+            return None;
         }
         let stamp = |key: &str| {
             data[key]
@@ -182,14 +207,20 @@ impl App {
         self.status = format!(
             "{} · {}",
             h.device.ip,
-            if h.ok {
+            if h.ok && h.timeline.is_some() {
+                "Consulta de eventos concluída"
+            } else if h.ok {
                 "Vídeo e gravação confirmados"
             } else {
                 "Diagnóstico com pendências"
             }
         );
         self.activity.record_classified(
-            "health",
+            if h.timeline.is_some() {
+                "timeline"
+            } else {
+                "health"
+            },
             h.device.ip.clone(),
             &h.summary(),
             &h.device.mac,
@@ -203,17 +234,27 @@ impl App {
         };
         if !h.running()
             || (h.stage == Stage::Network && reply.op != "return_status")
-            || (h.stage == Stage::Media && reply.op != "media_check")
+            || (h.stage == Stage::Media && reply.op != h.query())
         {
             return;
         }
 
+        let interval = reply.result.as_ref().ok().and_then(|v| {
+            Some((
+                v["localSince"].as_str()?.to_owned(),
+                v["pc"].as_str()?.to_owned(),
+            ))
+        });
         if let Some(req) = h.accept(reply) {
             if self.bridge.tx.send(req).is_ok() {
                 return;
             }
             h.rows.push(("Consulta", "Componente indisponível".into()));
             h.ok = false;
+        }
+        if let (Some(t), Some((from, to))) = (&mut h.timeline, interval) {
+            self.activity
+                .add_local_events(&h.device, &from, &to, &mut t.entries);
         }
         self.finish_health();
     }
@@ -228,12 +269,12 @@ impl App {
         let mut again = false;
         egui::Modal::new(egui::Id::new("camera-health")).show(ctx,|ui|{
  ui.set_width((ctx.screen_rect().width()-56.).clamp(245.,510.));
- ui.heading("Verificar vídeo e cartão");
+ ui.heading(if h.timeline.is_some(){"Eventos e reinício automático"}else{"Verificar vídeo e cartão"});
  ui.horizontal_wrapped(|ui|{ui.strong(&d.ip);caption(ui,&d.model);});
  ui.separator();
  egui::ScrollArea::vertical().max_height((ctx.screen_rect().height()-185.).max(110.)).show(ui,|ui|{
  if h.stage==Stage::Form {
- caption(ui,"Canal 1 · Fluxo principal e gravação recente no cartão. A câmera permanece ligada.");
+ if let Some(t)=&mut h.timeline{t.options(ui);}else{caption(ui,"Canal 1 · Fluxo principal e gravação recente no cartão. A câmera permanece ligada.");}
  if !link.usable(){ui.label("Selecione uma interface conectada em Descoberta.");}
  else if d.blocked() || favorites::normalized_mac(&d.mac).is_none() || d.detail("serial").trim().is_empty() || !batch::valid_url(d,&d.web){
  ui.label("Confira o MAC, a série e o painel web na ficha. Resolva conflitos antes de verificar.");
@@ -246,22 +287,23 @@ impl App {
  let pass=ui.add(egui::TextEdit::singleline(&mut h.password).password(true).desired_width(f32::INFINITY));
  if !h.notice.is_empty(){ui.label(&h.notice);}
  let valid=self.busy.is_empty()&&!h.user.trim().is_empty()&&!h.password.is_empty();
- run=primary(ui,"Iniciar verificação",valid)||(valid&&pass.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter)));
+ run=primary(ui,if h.timeline.is_some(){"Consultar eventos e agenda"}else{"Iniciar verificação"},valid)||(valid&&pass.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter)));
  }
  }
  if h.running(){
- ui.horizontal_wrapped(|ui|{ui.spinner();ui.strong(if h.stage==Stage::Network{"Conferindo serviços e identidade"}else{"Verificando gravação e vídeo"});ui.label(format!("{} s",h.start.elapsed().as_secs()));});
- caption(ui,"A comparação do cartão usa duas leituras com 28 segundos de intervalo.");
+ ui.horizontal_wrapped(|ui|{ui.spinner();ui.strong(if h.stage==Stage::Network{"Conferindo serviços e identidade"}else if h.timeline.is_some(){"Consultando logs e agenda"}else{"Verificando gravação e vídeo"});ui.label(format!("{} s",h.start.elapsed().as_secs()));});
+ if h.timeline.is_none(){caption(ui,"A comparação do cartão usa duas leituras com 28 segundos de intervalo.");}
  }
- if h.stage==Stage::Done{ui.colored_label(if h.ok{DARK_GREEN}else{NEW_DEVICE},if h.ok{"Vídeo e gravação confirmados"}else{"Verificação com pendências"});}
+ if h.stage==Stage::Done{ui.colored_label(if h.ok{DARK_GREEN}else{NEW_DEVICE},if h.ok&&h.timeline.is_some(){"Consulta concluída"}else if h.ok{"Vídeo e gravação confirmados"}else{"Verificação com pendências"});}
  for (label,value) in &h.rows{detail_row(ui,label,value);}
+ if h.stage==Stage::Done{if let Some(t)=&mut h.timeline{t.show(ui);}}
  });
  if !h.running(){
  ui.separator();
  ui.horizontal_wrapped(|ui|{
  if h.stage==Stage::Done{
  again=ui.button("Verificar novamente").clicked();
- if ui.button("Copiar diagnóstico").clicked(){ctx.copy_text(format!("{} · {} · {}\n{}",d.model,d.ip,d.mac,h.summary().replace(" | ","\n")));h.notice="Diagnóstico copiado".into();}
+ if ui.button("Copiar resumo").clicked(){ctx.copy_text(format!("{} · {} · {}\n{}",d.model,d.ip,d.mac,h.summary().replace(" | ","\n")));h.notice="Diagnóstico copiado".into();}
  if h.notice=="Diagnóstico copiado"{caption(ui,&h.notice);}
  }
  close=ui.button("Fechar").clicked()||ui.input(|i|i.key_pressed(egui::Key::Escape));
@@ -271,7 +313,16 @@ impl App {
         if close {
             self.health = None;
         } else if again {
-            self.health = Some(Check::new(d.clone()));
+            self.health = Some(if let Some(t) = &h.timeline {
+                let mut next = Check::events(d.clone());
+                if let Some(n) = &mut next.timeline {
+                    n.hours = t.hours;
+                    n.all = t.all;
+                }
+                next
+            } else {
+                Check::new(d.clone())
+            });
         } else if run {
             let q = h.prepare(&link);
             self.busy = "health".into();
@@ -305,6 +356,19 @@ mod tests {
     }
     fn sample() -> Value {
         json!({"ip":"192.0.2.8","online":true,"sdk":true,"rtsp":true,"identity":true,"mismatch":false})
+    }
+    #[test]
+    fn timeline_checks_identity_then_reads_without_reboot() {
+        let mut h=begin();
+        h.timeline=Some(timeline::Timeline::new());
+        let q=h.accept(Reply{op:"return_status".into(),result:Ok(sample())}).unwrap();
+        assert_eq!(q["op"],"timeline");
+        assert_eq!(q["eventHours"],24);
+        assert_eq!(q["allEvents"],false);
+        assert!(h.password.is_empty());
+        let data=json!({"ip":"192.0.2.8","schedule":"Desativado","logs":true,"events":[]});
+        assert!(h.accept(Reply{op:"timeline".into(),result:Ok(data)}).is_none());
+        assert!(h.ok && h.summary().contains("Desativado"));
     }
     #[test]
     fn no_credentials_for_unverified_target() {

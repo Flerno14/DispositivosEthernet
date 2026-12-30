@@ -254,4 +254,87 @@ internal sealed class RpcRestart {
             }catch{return new {ip=r.previous,card="unavailable"};}
         }finally{rpc.ReleaseMedia("global.logout",null);}
     }
+    static string Schedule(Map table) {
+        object enabled=Get(table,"AutoRebootEnable");
+        if(Equals(enabled,false))return "Desativado";
+        if(!Equals(enabled,true))return "Estado indisponível";
+        object day=Get(table,"AutoRebootDay"), hour=Get(table,"AutoRebootHour"), minute=Get(table,"AutoRebootMinute");
+        if(!(hour is int)||!(minute is int)||(int)hour<0||(int)hour>23||(int)minute<0||(int)minute>59)
+            return "Ativado · horário não informado";
+        string label=day is int ? "dia "+((int)day).ToString(Inv)+" (código da câmera)" : "dia indisponível";
+        return String.Format(Inv,"Ativado · {0:00}:{1:00} · {2}",hour,minute,label);
+    }
+    static string EventNote(Map item){
+        var d=Get(item,"Detail") as Map;
+        switch(Text(item,"Type")){
+        case "StartUp":
+            switch(Text(d,"Flag")){
+            case "ExitPowerFail":return "Saída anterior marcada como perda de energia (ExitPowerFail)";
+            case "ExitNormal":return "Saída anterior normal (ExitNormal)";
+            case "ExitAbnormal":return "Saída anterior anormal (ExitAbnormal)";
+            }break;
+        case "Storage.HotPlug":
+            switch(Text(d,"Action")){
+            case "HotPlugAdd":return "Armazenamento detectado";
+            case "HotPlugRemove":return "Armazenamento removido";
+            }break;
+        case "Abort":
+            DateTime t=ParseTime(Text(d,"Time"));
+            if(t!=DateTime.MinValue)return "Interrupção referenciada em "+Stamp(t);
+            break;
+        }
+        return "";
+    }
+    internal static object Timeline(Request r,IPAddress local,Uri endpoint){
+        if(r.mode!="web"||r.previous!=endpoint.Host||String.IsNullOrWhiteSpace(r.serial)||
+            (r.eventHours!=1 && r.eventHours!=24 && r.eventHours!=168))throw new Exception("Confira equipamento e período.");
+        var rpc=new RpcRestart(endpoint,local);
+        rpc.Login(r);
+        try{
+            string sn=Text(rpc.Info("magicBox.getSystemInfo"),"serialNumber");
+            if(sn=="")sn=Text(rpc.Info("magicBox.getSerialNo"),"sn");
+            if(!String.Equals(sn,r.serial,StringComparison.OrdinalIgnoreCase))throw new Exception("Série divergente.");
+            string schedule="Consulta indisponível";
+            try{schedule=Schedule(Get(rpc.MediaQuery("configManager.getConfig",new {name="AutoMaintain"},null),"table") as Map);}catch{}
+            var events=new System.Collections.Generic.List<object>();
+            bool logs=false,limited=false;
+            string clock="",pc="",since="",localSince="";
+            object obj=null,token=null;
+            try{
+                DateTime now=ParseTime(Text(rpc.Info("global.getCurrentTime"),"time"));
+                DateTime here=DateTime.Now;
+                if(now.Year<2000)throw new InvalidDataException();
+                var start=now.AddHours(-r.eventHours);
+                since=Stamp(start);clock=Stamp(now);pc=Stamp(here);localSince=Stamp(here.AddHours(-r.eventHours));
+                obj=rpc.MediaHandle("log.factory.instance");
+                var condition=new Map{{"StartTime",since},{"EndTime",clock}};
+                if(!r.allEvents)condition["Types"]=new[]{"StartUp","Reboot","Abort","Storage.HotPlug","SetCurrentTime","ExitPowerFail","ShutDown"};
+                token=Get(rpc.MediaQuery("log.startFind",new {condition},obj),"token");
+                if(!Token(token) && !Equals(token,0))throw new InvalidDataException();
+                for(int offset=0;offset<200;){
+                    var page=rpc.MediaQuery("log.doFind",new {token,beginNum=offset,count=50},obj);
+                    var items=Get(page,"items") as object[];
+                    if(items==null||items.Length>50||!Equals(Get(page,"found"),items.Length))throw new InvalidDataException();
+                    foreach(var entry in items){
+                        var item=entry as Map;
+                        var when=ParseTime(Text(item,"Time"));
+                        string kind=Text(item,"Type");
+                        if(when<start||when>now||!System.Text.RegularExpressions.Regex.IsMatch(kind,@"^[A-Za-z0-9_. -]{1,64}$")){limited=true;continue;}
+                        events.Add(new {time=Stamp(when),pcTime=Stamp(here.Add(when-now)),kind,note=EventNote(item)});
+                    }
+                    offset+=items.Length;
+                    if(items.Length<50)break;
+                    if(offset>=200)limited=true;
+                }
+                logs=true;
+            }catch{limited=events.Count>0;}
+            finally{
+                if(obj!=null){
+                    if(token!=null)try{rpc.Call("log.stopFind",new {token},obj);}catch{}
+                    rpc.ReleaseMedia("log.destroy",obj);
+                }
+            }
+            return new {ip=r.previous,clock,pc,since,localSince,schedule,logs,limited,events};
+        }finally{rpc.ReleaseMedia("global.logout",null);}
+    }
 }

@@ -2,7 +2,7 @@ $ErrorActionPreference='Stop'
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
 foreach($a in 'x64','x86'){
-$exe=(Resolve-Path "./pacote/DispositivosEthernet-6.12.0-$a.exe").Path
+$exe=(Resolve-Path "./pacote/DispositivosEthernet-6.13.0-$a.exe").Path
 $link=('{"op":"links"}' | & $exe --rede | Out-String | ConvertFrom-Json).data | Where-Object {$_.up -and $_.ip}| Select-Object -First 1
 if(!$link){throw 'sem adaptador'}
 $ip=$link.ip

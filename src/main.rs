@@ -16,6 +16,7 @@ mod restart;
 mod review;
 mod runtime;
 mod storage;
+mod timeline;
 mod video;
 mod workspace;
 use bridge::{Bridge, Reply};
@@ -1517,6 +1518,15 @@ impl App {
                         .clicked()
                     {
                         self.health = Some(health::Check::new(d.clone()));
+                    }
+                    if ui
+                        .add_enabled(
+                            self.busy.is_empty(),
+                            egui::Button::new("Eventos e reinício automático"),
+                        )
+                        .clicked()
+                    {
+                        self.health = Some(health::Check::events(d.clone()));
                     }
                     if ui.button("Consultar novamente").clicked() {
                         self.info_ready = false;

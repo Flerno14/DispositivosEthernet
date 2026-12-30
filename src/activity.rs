@@ -105,6 +105,7 @@ fn action(op: &str) -> Option<&'static str> {
         "firmware" => "Envio de firmware",
         "sync_clock" => "Sincronismo da hora",
         "reboot" => "Reinício",
+        "timeline" => "Eventos e agenda",
         "health" => "Vídeo e cartão",
         "return_status" => "Retorno da câmera",
         "clock_review" => "Consulta do relógio",
@@ -242,6 +243,27 @@ impl Activity {
         self.events.iter().filter(move |e| {
             !mac.is_empty() && e.mac == mac && !different_serial(&e.serial, serial)
         })
+    }
+    pub(super) fn add_local_events(
+        &self,
+        d: &Device,
+        from: &str,
+        to: &str,
+        entries: &mut Vec<(String, bool, String)>,
+    ) {
+        let Some(mac) = favorites::normalized_mac(&d.mac) else {
+            return;
+        };
+        for e in self.for_camera(&mac, d.detail("serial")) {
+            if e.when.as_str() >= from && e.when.as_str() <= to && !e.serial.is_empty() {
+                entries.push((
+                    e.when.clone(),
+                    false,
+                    format!("{} · {}", e.action, e.result),
+                ));
+            }
+        }
+        entries.sort_by(|a, b| b.0.cmp(&a.0));
     }
     pub(super) fn device_log(&self, ui: &mut egui::Ui, mac: &str, serial: &str) {
         let mut found = false;
@@ -530,7 +552,10 @@ impl App {
 
     pub(super) fn receive(&mut self, reply: Reply) -> Result<(), String> {
         if self.health.as_ref().is_some_and(|h| h.running())
-            && matches!(reply.op.as_str(), "return_status" | "media_check")
+            && matches!(
+                reply.op.as_str(),
+                "return_status" | "media_check" | "timeline"
+            )
         {
             self.health_reply(reply);
             return Ok(());
@@ -816,10 +841,10 @@ impl App {
                         SLATE
                     };
                     ui.colored_label(color, &e.result);
-                    if e.action == "Vídeo e cartão" {
+                    if matches!(e.action.as_str(),"Vídeo e cartão"|"Eventos e agenda") {
                         let target=health::match_device(&self.devices,&e.mac,&e.serial);
                         if ui.add_enabled(target.is_some() && self.busy.is_empty(),egui::Button::new("Verificar novamente")).on_disabled_hover_text("Aguarde a operação ou atualize a busca para confirmar MAC e série.").clicked(){
-                            self.health=target.cloned().map(health::Check::new);
+                            self.health=target.cloned().map(|d|if e.action=="Eventos e agenda"{health::Check::events(d)}else{health::Check::new(d)});
                         }
                     }
                 });

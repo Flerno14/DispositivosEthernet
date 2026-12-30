@@ -35,7 +35,8 @@ internal sealed class Request {
             throw new Exception("Possível conflito em "+ip+". Confira os MACs e repita a busca antes de acessar o equipamento.");
     }
     public int prefix;
-    public int channel, stream;
+    public int channel, stream, eventHours;
+    public bool allEvents;
     public bool dhcp, report;
     public bool disableNtp, verifyOnly;
     internal string phase="before_send";
@@ -92,6 +93,7 @@ public static class Engine {
             WebCamera.Video(link.IP,endpoint,new NetworkCredential(r.user,r.password),r.channel,r.stream);
             return new {};
         }
+        if(r.op=="timeline")return RpcRestart.Timeline(r,link.IP,endpoint);
         if(r.op=="media_check")return RpcRestart.MediaCheck(r,link.IP,endpoint);
         if(r.sdkRestart)return CameraInit.Restart(r,endpoint);
         if(r.rpcRestart)return RpcRestart.Execute(r,link.IP,endpoint);
