@@ -1,6 +1,13 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.16.4 • Windows
+Versão 6.17.0 • Windows
+
+Atualizações pelo GitHub
+Instale a 6.17.0 manualmente uma vez. Clique na versão no topo para verificar atualizações, ler as notas ou configurar a instalação automática. A consulta de versões estáveis usa a internet ao abrir e a cada 24 horas. Você pode desativá-la ou adiar uma oferta por um dia. A instalação automática vem desligada. Salve as edições e volte à Descoberta sem vídeos ou tarefas abertas. O botão Atualizar agora inicia o download e o reinício do aplicativo após uma contagem de dez segundos.
+O aplicativo confere a assinatura Ed25519 do manifesto, a versão, o tamanho, o SHA-256 e a arquitetura do executável. Esta assinatura é exclusiva do atualizador. Use uma pasta confiável com permissão de gravação. O caminho do executável é mantido mesmo se o nome original contiver a versão antiga. Consulte a versão no aplicativo. Se a nova janela não confirmar a abertura, o aplicativo tenta restaurar o executável anterior. Para recuperação manual, feche o programa e restaure a cópia .bak da pasta com o nome original do .exe. Remova backups antigos apenas após conferir a atualização.
+
+Publicação pelo mantenedor
+Após compilar as duas edições, execute no PowerShell 7 com Node.js instalado .\Assinar-Atualizacao.ps1 -Notas "Resumo desta versão". Anexe pacote/atualizacao.json e os dois executáveis à mesma Release R-X.Y.Z antes de publicá-la. A chave privada fica protegida por DPAPI do usuário de publicação fora do projeto. Preserve o acesso à chave e ao perfil antes de migrar o ambiente de compilação. Nunca inclua a chave privada no código ou na distribuição.
 
 A pesquisa de cada quadro do mosaico permanece aberta durante a digitação. Selecione um resultado, pressione Esc ou clique fora para fechar a lista. Os ícones de ficha ficam alinhados à direita, inclusive nos equipamentos sem vídeo.
 

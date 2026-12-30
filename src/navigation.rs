@@ -160,17 +160,7 @@ impl App {
                     {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             self.display.menu(ui);
-                            if show_version {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{}  ·  {} bits",
-                                        env!("CARGO_PKG_VERSION"),
-                                        usize::BITS
-                                    ))
-                                    .size(12.)
-                                    .color(Color32::from_gray(215)),
-                                );
-                            }
+                            self.updates.button(ui,show_version);
                         });
                     }
                 });

@@ -253,6 +253,7 @@ pub(super) struct Panel {
     writing: bool,
 }
 impl Panel {
+    pub(super) fn changing(&self) -> bool { self.writing || self.confirm.is_some() }
     pub fn refresh(&mut self) {
         self.dirty = true;
     }

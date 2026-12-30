@@ -11,6 +11,7 @@ mod firewall;
 mod inventory;
 mod ip_picker;
 mod startup;
+mod updater;
 use device_list::{DeviceList, SortBy};
 mod encoder;
 mod health;
@@ -165,6 +166,7 @@ enum Page {
 }
 
 struct App {
+    updates: updater::Updates,
     picker: ip_picker::Picker,
     display: display::Scale,
     firewall: firewall::Panel,
@@ -236,6 +238,7 @@ impl App {
         let control = bridge::ScanControl::default();
         let mut app = Self::with_bridge(Bridge::new(control.clone()));
         app.display = display::Scale::load();
+        app.updates = updater::Updates::load();
         app.firewall.enabled = true;
         app.scan_control = control;
         app.activity = activity::Activity::open();
@@ -248,6 +251,7 @@ impl App {
         Self {
             picker: Default::default(),
             display: Default::default(),
+            updates: Default::default(),
             firewall: Default::default(),
             scan_control: Default::default(),
             scan_start: Instant::now(),
@@ -2533,6 +2537,7 @@ impl eframe::App for App {
             && self.mosaic.is_none()
             && !self.batch.locked()
             && !self.picker.open
+            && !self.updates.open
             && self.last_poll.elapsed() > Duration::from_secs(3)
         {
             self.request("links");
@@ -2708,6 +2713,7 @@ impl eframe::App for App {
                 });
             });
         }
+        self.update_dialog(ctx);
     }
 }
 fn main() -> eframe::Result {

@@ -81,7 +81,7 @@ try {
         }
         $diagnostic | Set-Content "pacote/Diagnostico-Servidor-$version.ps1" -Encoding utf8
     }
-    Compress-Archive -Path src,tests,*.cs,Cargo.toml,Cargo.lock,compilar.ps1,versao.ps1,Preparar-RTSP.ps1,Obter-FFmpeg-x86.ps1,Preparar-NetSDK64.ps1,FFmpeg-x86-LICENSE.txt,build.rs,LEIA-ME.txt -DestinationPath (Join-Path $package.FullName "Codigo-fonte-$version.zip") -Force
+    Compress-Archive -Path src,tests,Assinar-Atualizacao.ps1,*.cs,Cargo.toml,Cargo.lock,compilar.ps1,versao.ps1,Preparar-RTSP.ps1,Obter-FFmpeg-x86.ps1,Preparar-NetSDK64.ps1,FFmpeg-x86-LICENSE.txt,build.rs,LEIA-ME.txt -DestinationPath (Join-Path $package.FullName "Codigo-fonte-$version.zip") -Force
     Copy-Item -LiteralPath LEIA-ME.txt -Destination $package.FullName
 } finally {
     $env:PATH=$savedPath
