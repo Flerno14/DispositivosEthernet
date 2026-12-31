@@ -1,6 +1,6 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.31.0 • Windows
+Versão 6.32.0 • Windows
 
 Histórico > Conectividade > Episódios
 Cada sequência de testes sem resposta do mesmo serviço forma um episódio. A primeira resposta posterior no período encerra a sequência. A lista mostra a resposta anterior, a primeira e a última falha e o retorno observado, quando disponíveis. A ordem considera a falha mais recente. Os horários são os das medições e não determinam a duração da interrupção.
@@ -18,6 +18,10 @@ Histórico > Conectividade > Por equipamento
 Veja uma linha por MAC e número de série no período escolhido. Registros sem série ficam separados dos que têm série. O resumo usa os dois testes detalhados mais recentes do serviço no período. A pesquisa por IP considera o endereço mais recente desse conjunto. Os resultados são históricos e não indicam disponibilidade em tempo real.
 Filtre por última resposta ausente, nova falha ou recuperação. A comparação de resposta exige o mesmo IP de origem e destino, interface, protocolo e porta do serviço. Mudanças de configuração e serviços sem medição anterior são indicados à parte. Uma falha de ping isolada não confirma que a câmera está offline.
 Exportar CSV salva uma linha por equipamento filtrado, com as datas, o resultado e as mudanças dos serviços. Use Por teste para consultar os registros individuais.
+
+Histórico > Conectividade > Por teste
+Em Todos os resultados, filtre os testes em que tudo respondeu, só o ping falhou ou um ou vários serviços ficaram sem resposta. A contagem de serviços inclui o painel web, RTSP e TCP quando testados. O ping é avaliado separadamente. Se faltar resposta de um serviço e do ping, o resultado indica a quantidade de serviços sem resposta.
+O resumo considera o teste inteiro. O filtro de serviço exige que ele tenha sido testado e Só sem resposta exige que ele não tenha respondido. Esses filtros podem ser combinados. O CSV mantém as colunas originais e acrescenta o resultado geral, os totais de serviços testados e sem resposta e a lista dos itens sem resposta. Os resultados de um mesmo teste não comprovam a causa da falha.
 
 Histórico > Conectividade
 Filtre os testes detalhados do perfil por IP do equipamento, MAC, série, período local e serviço. As datas usam DD/MM/AAAA e incluem todo o dia. Deixe um limite em branco para não restringir esse lado do intervalo. Hoje usa a data do PC.

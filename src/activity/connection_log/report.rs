@@ -1,5 +1,7 @@
 use super::*;
 mod devices;
+mod outcome;
+use outcome::Outcome;
 mod trends;
 #[derive(Clone, Copy, Default, PartialEq)]
 enum View {
@@ -47,6 +49,7 @@ pub(in crate::activity) struct Filters {
     to: String,
     service: Service,
     failed: bool,
+    outcome: Outcome,
     view: View,
     recurring: bool,
     unresolved: bool,
@@ -99,6 +102,9 @@ impl Filters {
             .filter_map(|(i, e)| {
                 let s = e.connection.as_ref()?;
                 let responded = self.service.response(s)?;
+                if self.view == View::Tests && !self.outcome.matches(s) {
+                    return None;
+                }
                 if self.failed && responded {
                     return None;
                 }
@@ -152,7 +158,16 @@ impl Filters {
             } else if self.view == View::Devices {
                 self.changes.controls(ui);
             } else {
-                ui.checkbox(&mut self.failed, "Só sem resposta");
+                if ui.checkbox(&mut self.failed, "Só sem resposta").changed()
+                    && self.failed
+                    && self.outcome == Outcome::Ok
+                {
+                    self.outcome = Outcome::Any;
+                }
+                self.outcome.controls(ui);
+                if self.outcome == Outcome::Ok {
+                    self.failed = false;
+                }
             }
         });
         ui.horizontal_wrapped(|ui| {
@@ -183,7 +198,7 @@ impl Filters {
     }
 }
 fn csv(events: &VecDeque<Event>, indices: &[usize]) -> String {
-    let mut text=String::from("\u{feff}Data e hora local;IP do equipamento;MAC;Série;IP do PC;Ping;Tempo (ms);Painel;Porta web;Resposta web;Porta RTSP;Resposta RTSP;Porta TCP;Resposta TCP\r\n");
+    let mut text=String::from("\u{feff}Data e hora local;IP do equipamento;MAC;Série;IP do PC;Ping;Tempo (ms);Painel;Porta web;Resposta web;Porta RTSP;Resposta RTSP;Porta TCP;Resposta TCP;Resultado geral;Serviços testados;Serviços sem resposta;Itens sem resposta\r\n");
     for &index in indices {
         let e = &events[index];
         let Some(s) = &e.connection else { continue };
@@ -193,6 +208,7 @@ fn csv(events: &VecDeque<Event>, indices: &[usize]) -> String {
                 .unwrap_or_default();
         let rtsp = s.rtsp.map(|v| v.0.to_string()).unwrap_or_default();
         let tcp = s.service.map(|v| v.0.to_string()).unwrap_or_default();
+        let summary = outcome::Summary::new(s);
         let fields = [
             e.when.as_str(),
             &e.target,
@@ -208,6 +224,10 @@ fn csv(events: &VecDeque<Event>, indices: &[usize]) -> String {
             state(s.rtsp.map(|v| v.1)),
             &tcp,
             state(s.service.map(|v| v.1)),
+            summary.result.label(),
+            &summary.tested.to_string(),
+            &summary.missing.to_string(),
+            &summary.names(s),
         ];
         text.push_str(&fields.map(csv_value).join(";"));
         text.push_str("\r\n");
@@ -260,52 +280,28 @@ impl Activity {
                     == Some(false)
             })
             .count();
-        let mut export = false;
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("{} testes", rows.len()));
-            ui.label(format!("{misses} com resposta ausente"));
-            export = ui
-                .button("Exportar CSV")
-                .on_hover_text(
-                    "Todos os testes filtrados, com IP, MAC, série e resultados dos serviços.",
-                )
-                .clicked();
+            ui.label(format!(
+                "{misses} com resposta ausente no filtro de serviço"
+            ));
         });
-        caption(
-            ui,
-            if service == Service::All {
-                "Considera ping e serviços testados. Um ping sem resposta não comprova indisponibilidade."
-            } else {
-                "Somente testes que consultaram o serviço selecionado. O CSV inclui o contexto completo de cada teste."
-            },
-        );
-        let pages = rows.len().div_ceil(PAGE);
-        let page = &mut self.connections.page;
-        *page = (*page).min(pages - 1);
-        if pages > 1 {
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(*page > 0, egui::Button::new("Anterior"))
-                    .clicked()
-                {
-                    *page -= 1;
-                }
-                ui.label(format!("Página {} de {pages}", *page + 1));
-                if ui
-                    .add_enabled(*page + 1 < pages, egui::Button::new("Próxima"))
-                    .clicked()
-                {
-                    *page += 1;
-                }
-            });
-        }
-        let start = *page * PAGE;
+        let export = ui
+            .button("Exportar CSV")
+            .on_hover_text("Todas as páginas filtradas, com o resultado completo de cada teste.")
+            .clicked();
+        caption(ui,"O resumo considera o teste inteiro. O ping é separado dos serviços web, RTSP e TCP. Só sem resposta considera o serviço selecionado.");
+        let start = paginate(ui, &mut self.connections.page, rows.len());
         for &index in rows.iter().skip(start).take(PAGE) {
             let e = &self.events[index];
             let Some(s) = &e.connection else { continue };
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 ui.strong(&e.target);
+                let summary = outcome::Summary::new(s);
+                ui.label(summary.text()).on_hover_text(
+                    "Resultado de todos os itens testados, inclusive fora do filtro de serviço.",
+                );
                 ui.label(&e.when);
                 ui.monospace(&e.mac);
                 if !e.serial.is_empty() {
@@ -313,7 +309,10 @@ impl Activity {
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                if service == Service::All || service == Service::Ping {
+                if service == Service::All
+                    || service == Service::Ping
+                    || self.connections.outcome != Outcome::Any
+                {
                     ui.colored_label(
                         if s.ping == Some(false) {
                             NEW_DEVICE
@@ -328,7 +327,10 @@ impl Activity {
                         .into_iter()
                         .zip([Service::Web, Service::Rtsp, Service::Tcp])
                 {
-                    if service != Service::All && service != kind {
+                    if self.connections.outcome == Outcome::Any
+                        && service != Service::All
+                        && service != kind
+                    {
                         continue;
                     }
                     if let Some((port, ok)) = endpoint {
