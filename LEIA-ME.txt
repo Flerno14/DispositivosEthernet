@@ -1,6 +1,11 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.23.0 • Windows
+Versão 6.24.0 • Windows
+
+Descoberta e Configuração > Diagnóstico de rede
+Selecione um equipamento e expanda Diagnóstico de rede. Em telas estreitas, abra Ações do dispositivo na Descoberta. O diagnóstico compara os dados da busca com a interface selecionada. Alterações ainda em edição não entram na análise.
+As máscaras do PC e do equipamento são avaliadas separadamente. Se apenas um deles considerar o outro local, confira as máscaras e o caminho de retorno. Estar fora da sub-rede pode ser intencional. A análise não testa rotas, portas ou firewall.
+Resultados de cache, conflitos e dados ausentes são sinalizados. Atualize a busca após mudanças. Copiar diagnóstico inclui dados da rede e do equipamento, sem credenciais. Compartilhe apenas com pessoas autorizadas.
 
 Manutenção > Biblioteca de backups
 Consulte as cópias .debackup da pasta padrão da conta atual, mesmo sem rede ou câmera selecionada. Atualizar relê os arquivos, começando pelos modificados mais recentemente. A biblioteca percorre as páginas automaticamente. Use Pausar para parar ao fim da página e Retomar para continuar. Os filtros alcançam todos os arquivos ao concluir. A busca e a exportação são parciais enquanto houver páginas pendentes. A data exibida é a de criação em UTC.

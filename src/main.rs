@@ -16,6 +16,7 @@ use device_list::{DeviceList, SortBy};
 mod encoder;
 mod health;
 mod maintenance;
+mod network_check;
 mod backup_library;
 mod navigation;
 mod profiles;
@@ -1830,6 +1831,9 @@ impl App {
         self.discard_pending = false;
     }
     fn config_ui(&mut self, ui: &mut egui::Ui) {
+        if let Some(d) = self.chosen.and_then(|i| self.devices.get(i)) {
+            self.network_check_ui(ui, d, "configuration");
+        }
         if let Some((plan, actual)) = &self.review.network {
             card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {

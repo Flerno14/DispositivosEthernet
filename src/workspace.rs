@@ -151,6 +151,7 @@ impl App {
             }
         }
         ui.separator();
+        self.network_check_ui(ui, d, "discovery");
         if !d.detail("inventory_issue").is_empty() {
             ui.colored_label(Color32::DARK_RED, d.warning());
             if self.reviewable().is_some() {
