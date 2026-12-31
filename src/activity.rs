@@ -641,6 +641,16 @@ impl App {
         let unconfirmed = matches!(op.as_str(), "reboot" | "initialize")
             && reply.result.as_ref().is_err_and(|e| !e.before_send);
         let result = self.accept_reply(reply);
+        if op == "backup_library" {
+            if result.is_err() {
+                self.backups.running = false;
+            } else if self.backups.running && !self.backups.next.is_empty() {
+                self.request("backup_library");
+                if self.busy == "backup_library" { return Ok(()); }
+                self.backups.running = false;
+                return Err(self.status.clone());
+            }
+        }
         if serial.is_empty() {
             serial = self.inventory.known_serial(&key).to_owned();
         }
@@ -666,6 +676,7 @@ impl App {
                     if self.error { "Parcial" } else { "Concluída" },
                     self.devices.len()
                 ),
+                "backup_library" => self.status.clone(),
                 "apply" => "Enviada · conferir rede".into(),
                 "verify_mac" if self.verification.is_some() => "Pendente".into(),
                 "verify_mac" => "Confirmada".into(),
@@ -685,6 +696,7 @@ impl App {
             outcome
         };
         if op == "export_csv" {
+            self.backups.exporting = false;
             self.activity.export = None;
             self.activity.exporting_batch = false;
         }

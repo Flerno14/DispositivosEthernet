@@ -18,7 +18,7 @@ try {
     $blob[-1]=$blob[-1] -bxor 1
     [IO.File]::WriteAllBytes($bad,$blob)
     $page=$list.Invoke($null,@($root.PSObject.BaseObject,$null))
-    if($page.rows.Count -ne 24 -or !$page.next){throw 'Page 1'}
+    if($page.total -ne 26 -or $page.rows.Count -ne 24 -or !$page.next){throw 'Page 1'}
     $last=$list.Invoke($null,@($root.PSObject.BaseObject,$page.next.PSObject.BaseObject))
     if($last.rows.Count -ne 2 -or $last.next){throw 'Page 2'}
     $rows=@($page.rows)+@($last.rows)

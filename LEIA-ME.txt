@@ -1,10 +1,11 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.22.0 • Windows
+Versão 6.23.0 • Windows
 
 Manutenção > Biblioteca de backups
-Consulte as cópias .debackup da pasta padrão da conta atual, mesmo sem rede ou câmera selecionada. Atualizar relê os arquivos, começando pelos modificados mais recentemente. Carregar mais verifica a próxima página. O filtro considera apenas as páginas carregadas. A data exibida é a de criação em UTC.
+Consulte as cópias .debackup da pasta padrão da conta atual, mesmo sem rede ou câmera selecionada. Atualizar relê os arquivos, começando pelos modificados mais recentemente. A biblioteca percorre as páginas automaticamente. Use Pausar para parar ao fim da página e Retomar para continuar. Os filtros alcançam todos os arquivos ao concluir. A busca e a exportação são parciais enquanto houver páginas pendentes. A data exibida é a de criação em UTC.
 Pesquise modelo, série, firmware, data ou método. Use Só pendências para localizar arquivos que não puderam ser verificados. Confira os detalhes e copie o caminho. Selecione Referência para comparar o conteúdo das cópias da mesma série e modelo por SHA-256. Uma diferença de bytes não identifica qual configuração mudou. Formatos diferentes podem produzir hashes distintos.
+Exportar CSV inclui os registros filtrados, a situação da verificação, a identificação do equipamento e o hash. O relatório contém nomes de arquivos e números de série. Guarde-o em local protegido.
 A biblioteca não envia dados à câmera, não altera os arquivos e não permite restaurar uma cópia protegida diretamente.
 
 Manutenção > Diagnóstico de cartões e discos

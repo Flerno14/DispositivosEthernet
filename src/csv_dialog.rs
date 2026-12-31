@@ -8,12 +8,30 @@ pub(super) fn choose(frame: &eframe::Frame, report: bool) -> Result<Option<Strin
     save(handle.hwnd.get() as HWND, report)
 }
 
-fn save(owner: HWND, report: bool) -> Result<Option<String>, String> {dialog_file(owner,report,false)}
-pub(super) fn import(frame:&eframe::Frame)->Result<Option<String>,String>{
-    let Ok(RawWindowHandle::Win32(handle))=frame.window_handle().map(|w|w.as_raw())else{return Err("Janela indisponível.".into())};dialog_file(handle.hwnd.get() as HWND,false,true)
+fn save(owner: HWND, report: bool) -> Result<Option<String>, String> {
+    dialog_file(owner, report, false, false)
 }
-fn dialog_file(owner: HWND, report: bool,open:bool) -> Result<Option<String>, String> {
-    let (prefix, title) = if report {
+pub(super) fn import(frame: &eframe::Frame) -> Result<Option<String>, String> {
+    let Ok(RawWindowHandle::Win32(handle)) = frame.window_handle().map(|w| w.as_raw()) else {
+        return Err("Janela indisponível.".into());
+    };
+    dialog_file(handle.hwnd.get() as HWND, false, true, false)
+}
+pub(super) fn backups(frame: &eframe::Frame) -> Result<Option<String>, String> {
+    let Ok(RawWindowHandle::Win32(handle)) = frame.window_handle().map(|w| w.as_raw()) else {
+        return Err("Janela indisponível.".into());
+    };
+    dialog_file(handle.hwnd.get() as HWND, false, false, true)
+}
+fn dialog_file(
+    owner: HWND,
+    report: bool,
+    open: bool,
+    backups: bool,
+) -> Result<Option<String>, String> {
+    let (prefix, title) = if backups {
+        ("Backups", "Exportar relatório de backups")
+    } else if report {
         ("Relatorio-lote", "Exportar relatório do lote")
     } else {
         ("Inventario", "Exportar inventário")
@@ -26,9 +44,24 @@ fn dialog_file(owner: HWND, report: bool,open:bool) -> Result<Option<String>, St
     for (out, c) in buffer.iter_mut().zip(name.encode_utf16()) {
         *out = c;
     }
-    if open {buffer.fill(0)}
-    let title: Vec<u16> = (if open {"Importar plano de rede"}else{title}).encode_utf16().chain([0]).collect();
-    let filter: Vec<u16> = (if open {"Plano de rede (*.csv, *.xlsx)\0*.csv;*.xlsx\0\0"}else{"CSV (*.csv)\0*.csv\0\0"}).encode_utf16().collect();
+    if open {
+        buffer.fill(0)
+    }
+    let title: Vec<u16> = (if open {
+        "Importar plano de rede"
+    } else {
+        title
+    })
+    .encode_utf16()
+    .chain([0])
+    .collect();
+    let filter: Vec<u16> = (if open {
+        "Plano de rede (*.csv, *.xlsx)\0*.csv;*.xlsx\0\0"
+    } else {
+        "CSV (*.csv)\0*.csv\0\0"
+    })
+    .encode_utf16()
+    .collect();
     let ext: Vec<u16> = "csv\0".encode_utf16().collect();
     // The window and all UTF-16 buffers outlive this synchronous modal call.
     let mut dialog = OPENFILENAMEW {
@@ -40,13 +73,29 @@ fn dialog_file(owner: HWND, report: bool,open:bool) -> Result<Option<String>, St
         lpstrFilter: filter.as_ptr(),
         nFilterIndex: 1,
         lpstrDefExt: ext.as_ptr(),
-        Flags: OFN_EXPLORER | OFN_PATHMUSTEXIST | (if open{OFN_FILEMUSTEXIST}else{OFN_OVERWRITEPROMPT}) | OFN_NOCHANGEDIR,
+        Flags: OFN_EXPLORER
+            | OFN_PATHMUSTEXIST
+            | (if open {
+                OFN_FILEMUSTEXIST
+            } else {
+                OFN_OVERWRITEPROMPT
+            })
+            | OFN_NOCHANGEDIR,
         ..unsafe { std::mem::zeroed() }
     };
-    if unsafe { if open{GetOpenFileNameW(&mut dialog)}else{GetSaveFileNameW(&mut dialog)} } == 0 {
+    if unsafe {
+        if open {
+            GetOpenFileNameW(&mut dialog)
+        } else {
+            GetSaveFileNameW(&mut dialog)
+        }
+    } == 0
+    {
         return match unsafe { CommDlgExtendedError() } {
             0 => Ok(None),
-            code => Err(format!("Falha ao abrir o seletor de arquivo (Windows {code:#x}).")),
+            code => Err(format!(
+                "Falha ao abrir o seletor de arquivo (Windows {code:#x})."
+            )),
         };
     }
     let n = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());

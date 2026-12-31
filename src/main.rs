@@ -839,7 +839,9 @@ impl App {
         if op == "export_csv" {
             req = json!({"op":op,"report":self.activity.exporting_batch});
         }
-        if op=="backup_library"{req=json!({"op":op,"file":self.backups.next});}
+        if op == "backup_library" {
+            req = json!({"op": op, "file": self.backups.next});
+        }
         if op == "check_backup" {
             req = json!({"op":op});
             self.maintenance.receipt = Value::Null;
@@ -895,6 +897,7 @@ impl App {
             "ntp_review" => "Consultando o servidor e a configuração NTP…",
             "ntp_apply" => "Gravando e relendo a configuração NTP…",
             "vendor_wizard" => "Abrindo o IP Utility Next…",
+            "export_csv" if self.backups.exporting => "Escolha onde salvar o relatório de backups…",
             "export_csv" => "Escolha onde salvar o inventário…",
             "compatibility" => "Verificando componentes locais…",
             "pick_file" => "Selecionando arquivo…",
@@ -1339,7 +1342,7 @@ impl App {
                     self.clear_ports();
                 }
             }
-            "backup_library"=>{self.status=self.backups.receive(data)?;}
+            "backup_library" => self.status = self.backups.receive(data)?,
             "check_backup" | "camera_backup" => {
                 if data["cancelled"] == true {
                     self.status = "Verificação cancelada.".into();
@@ -2518,7 +2521,7 @@ impl eframe::App for App {
         self.firewall.tick(ctx, self.connection());
         // Open on the UI thread, after the click and before rendering the next frame.
         if self.busy == "export_csv" {
-            let result = csv_dialog::choose(frame, self.activity.exporting_batch)
+            let result = if self.backups.exporting { csv_dialog::backups(frame) } else { csv_dialog::choose(frame, self.activity.exporting_batch) }
                 .map(|file| json!({"file":file}))
                 .map_err(bridge::Failure::rejected);
             if let Err(message) = self.receive(Reply {
@@ -2623,6 +2626,7 @@ impl eframe::App for App {
                     }
                     if !self.busy.is_empty() {
                         ui.spinner();
+                        if self.busy == "backup_library" { self.backups.progress(ui); }
                         self.stop_batch_ui(ui);
                         self.stop_watch_ui(ui);
                     }

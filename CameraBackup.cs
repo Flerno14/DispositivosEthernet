@@ -197,12 +197,14 @@ internal static class CameraBackup {
     internal static object ListCopies(string folder,string cursor){
         var rows=new System.Collections.Generic.List<object>();
         string next="";
+        int total=0;
         if(Directory.Exists(folder)){
             var dir=new DirectoryInfo(folder);
             if((dir.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException();
             var files=dir.EnumerateFiles("*.debackup",SearchOption.TopDirectoryOnly)
                 .Where(f=>String.Equals(f.Extension,".debackup",StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(f=>f.LastWriteTimeUtc).ThenBy(f=>f.Name,StringComparer.Ordinal).ToList();
+            total=files.Count;
             int start=0;
             if(!String.IsNullOrEmpty(cursor)){
                 start=files.FindIndex(f=>f.Name==cursor)+1;
@@ -223,7 +225,7 @@ internal static class CameraBackup {
                 rows.Add(new {name=f.Name,receipt});
             }
         }
-        return new {rows,next,folder};
+        return new {rows,next,folder,total};
     }
     internal static object Inspect(){
         string path=null;bool failed=false;

@@ -3,6 +3,11 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Library {
     open: bool,
+    pub(super) running: bool,
+    pub(super) exporting: bool,
+    total: Option<usize>,
+    page: usize,
+    names: std::collections::HashSet<String>,
     rows: Vec<Value>,
     pub(super) next: String,
     folder: String,
@@ -39,6 +44,55 @@ fn compare(a: &Value, b: &Value) -> &'static str {
     }
 }
 impl Library {
+    pub(super) fn progress(&mut self, ui: &mut egui::Ui) {
+        if let Some(total) = self.total {
+            ui.label(format!("{} de {} arquivos", self.rows.len(), total));
+        }
+        if self.running && ui.button("Pausar").clicked() {
+            self.running = false;
+        }
+        if !self.running {
+            ui.label("Pausa ao finalizar a página atual.");
+        }
+    }
+    fn report(&self) -> (String, usize) {
+        let query = self.query.trim().to_lowercase();
+        let mut text=String::from("\u{feff}Consulta;Arquivo;Situação;Modelo;Série;Hardware;Firmware;Método;Criação UTC;Bytes;SHA-256\r\n");
+        let mut n = 0;
+        for row in self.rows.iter().filter(|r| matches(r, &query, self.issues)) {
+            let r = &row["receipt"];
+            let bytes = r["size"]
+                .as_u64()
+                .map(|x| x.to_string())
+                .unwrap_or_default();
+            let fields = [
+                if self.next.is_empty() {
+                    "Completa"
+                } else {
+                    "Parcial"
+                },
+                field(row, "name"),
+                if r.is_null() {
+                    "Não verificado"
+                } else {
+                    "Verificado"
+                },
+                field(r, "model"),
+                field(r, "serial"),
+                field(r, "hardware"),
+                field(r, "firmware"),
+                field(r, "method"),
+                field(r, "created"),
+                &bytes,
+                field(r, "sha256"),
+            ];
+            text.push_str(&fields.map(activity::csv_value).join(";"));
+            text.push_str("\r\n");
+            n += 1;
+        }
+        (text, n)
+    }
+
     pub(super) fn receive(&mut self, data: Value) -> Result<String, String> {
         let rows = data["rows"]
             .as_array()
@@ -57,20 +111,51 @@ impl Library {
         {
             return Err("Página de backups inválida. Atualize a biblioteca.".into());
         }
+        let total = data["total"].as_u64().map(|x| x as usize);
+        if let Some(n) = total {
+            let loaded = self.rows.len() + rows.len();
+            let mut seen = std::collections::HashSet::new();
+            if self.total.is_some_and(|t| t != n)
+                || loaded > n
+                || (loaded == n) != next.is_empty()
+                || (!next.is_empty() && rows.last().is_none_or(|r| field(r, "name") != next))
+                || rows.iter().any(|r| {
+                    let name = field(r, "name");
+                    self.names.contains(name) || !seen.insert(name)
+                })
+            {
+                return Err("A pasta mudou durante a consulta. Atualize a biblioteca.".into());
+            }
+        }
+        self.total = total;
         self.folder = field(&data, "folder").to_owned();
         self.next = next.to_owned();
         for row in rows {
-            if !self.rows.iter().any(|x| x["name"] == row["name"]) {
+            if self.names.insert(field(row, "name").to_owned()) {
                 self.rows.push(row.clone());
             }
         }
+        if self.next.is_empty() {
+            self.running = false;
+        }
+        let issues = self.rows.iter().filter(|r| r["receipt"].is_null()).count();
         Ok(format!(
-            "{} arquivos consultados na biblioteca local.",
-            self.rows.len()
+            "{} · {} arquivos · {} pendências",
+            if self.next.is_empty() {
+                "Consulta completa"
+            } else {
+                "Consulta parcial"
+            },
+            self.rows.len(),
+            issues
         ))
     }
     fn reset(&mut self) {
         self.rows.clear();
+        self.names.clear();
+        self.page = 0;
+        self.total = None;
+        self.running = true;
         self.reference = None;
         self.next.clear();
         self.folder.clear();
@@ -94,6 +179,7 @@ impl App {
             {
                 *lib = Library {
                     open: true,
+                    running: true,
                     ..Default::default()
                 };
                 self.request("backup_library");
@@ -102,6 +188,7 @@ impl App {
             return false;
         }
         let mut fetch = false;
+        let mut export = false;
         ui.horizontal_wrapped(|ui| {
             ui.heading("Backups de câmeras");
             if ui.add_enabled(idle, egui::Button::new("Voltar")).clicked() {
@@ -122,6 +209,7 @@ impl App {
             return true;
         }
         caption(ui,"Cópias locais desta conta do Windows, por modificação mais recente. A verificação de integridade não comprova a restauração.");
+        let before = (lib.query.clone(), lib.issues);
         let serial = self
             .chosen
             .and_then(|i| self.devices.get(i))
@@ -143,6 +231,9 @@ impl App {
                 lib.issues = false;
             }
         });
+        if before.0 != lib.query || before.1 != lib.issues {
+            lib.page = 0;
+        }
         let q = lib.query.trim().to_lowercase();
         let issues = lib
             .rows
@@ -157,18 +248,51 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("{count} de {} arquivos carregados", lib.rows.len()));
             ui.label(format!("{issues} pendências"));
-            if !lib.next.is_empty()
-                && ui
-                    .add_enabled(idle, egui::Button::new("Carregar mais"))
-                    .clicked()
+            if !lib.next.is_empty() && ui.add_enabled(idle, egui::Button::new("Retomar")).clicked()
             {
+                lib.running = true;
                 fetch = true;
+            }
+            if ui
+                .add_enabled(idle && count > 0, egui::Button::new("Exportar CSV"))
+                .on_hover_text(
+                    "Exportar todos os resultados filtrados, incluindo série e nome do arquivo.",
+                )
+                .clicked()
+            {
+                export = true;
             }
             if self.busy == "backup_library" {
                 ui.spinner();
                 ui.label("Verificando…");
             }
         });
+        if !lib.next.is_empty() {
+            caption(
+                ui,
+                "Resultado parcial. Os filtros e o CSV incluem apenas os arquivos já consultados.",
+            );
+        }
+        const PAGE: usize = 24;
+        let pages = count.div_ceil(PAGE);
+        lib.page = lib.page.min(pages.saturating_sub(1));
+        if pages > 1 {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(lib.page > 0, egui::Button::new("Anterior"))
+                    .clicked()
+                {
+                    lib.page -= 1;
+                }
+                ui.label(format!("Página {} de {}", lib.page + 1, pages));
+                if ui
+                    .add_enabled(lib.page + 1 < pages, egui::Button::new("Próxima"))
+                    .clicked()
+                {
+                    lib.page += 1;
+                }
+            });
+        }
         if let Some(i) = lib.reference {
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("Referência · {}", field(&lib.rows[i], "name")));
@@ -194,6 +318,8 @@ impl App {
             .iter()
             .enumerate()
             .filter(|(_, r)| matches(r, &q, lib.issues))
+            .skip(lib.page * PAGE)
+            .take(PAGE)
         {
             let r = &row["receipt"];
             ui.separator();
@@ -251,6 +377,10 @@ impl App {
         }
         if fetch {
             self.request("backup_library");
+        } else if export {
+            let (text, n) = lib.report();
+            lib.exporting = true;
+            self.export_catalog(text, n);
         }
         true
     }
@@ -292,6 +422,68 @@ mod tests {
         assert!(compare(&a, &b).contains("Métodos"));
         b["serial"] = json!("other");
         assert!(compare(&a, &b).contains("sem correspondência"));
+    }
+
+    #[test]
+    fn auto_scan_pause_resume() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut app = App::with_bridge(Bridge {
+            tx,
+            rx: std::sync::mpsc::channel().1,
+        });
+        app.backups.reset();
+        app.request("backup_library");
+        assert_eq!(rx.try_recv().unwrap()["file"], "");
+        let page = |name: &str, next: &str| Reply {
+            op: "backup_library".into(),
+            result: Ok(
+                json!({"rows":[{"name":name,"receipt":null}],"total":3,"next":next,"folder":"local"}),
+            ),
+        };
+        app.receive(page("a", "a")).unwrap();
+        assert_eq!(rx.try_recv().unwrap()["file"], "a");
+        app.backups.running = false;
+        app.receive(page("b", "b")).unwrap();
+        assert!(rx.try_recv().is_err() && app.busy.is_empty());
+        assert!(app.backups.report().0.contains("Parcial"));
+        app.backups.running = true;
+        app.request("backup_library");
+        assert_eq!(rx.try_recv().unwrap()["file"], "b");
+        app.receive(page("c", "")).unwrap();
+        assert_eq!(app.backups.report().1, 3);
+        assert!(app.backups.report().0.contains("Completa"));
+        assert!(!app.backups.running && app.busy.is_empty() && rx.try_recv().is_err());
+    }
+    #[test]
+    fn report_all_pages_and_filtered_issues() {
+        let mut l = Library::default();
+        let mut rows = vec![];
+        for i in 0..24 {
+            let mut r = sample();
+            r["name"] = json!(i.to_string());
+            r["receipt"]["file"] = json!("private");
+            rows.push(r);
+        }
+        l.receive(json!({"rows":rows,"next":"23","total":25}))
+            .unwrap();
+        assert!(l
+            .receive(json!({"rows":[sample()],"next":"","total":26}))
+            .is_err());
+        assert!(l
+            .receive(json!({"rows":[{"name":"0","receipt":null}],"next":"","total":25}))
+            .is_err());
+        l.receive(json!({"rows":[{"name":"=bad.debackup","receipt":null}],"next":"","total":25}))
+            .unwrap();
+        let (csv, n) = l.report();
+        assert_eq!(n, 25);
+        assert!(csv.contains("'=bad.debackup") && !csv.contains("private"));
+        l.issues = true;
+        assert_eq!(l.report().1, 1);
+        l.issues = false;
+        l.query = "DEMO".into();
+        assert_eq!(l.report().1, 24);
+        l.query = "bad".into();
+        assert_eq!(l.report().1, 1);
     }
     #[test]
     fn offline_library() {
