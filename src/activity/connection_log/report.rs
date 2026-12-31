@@ -1,4 +1,5 @@
 use super::*;
+mod devices;
 
 const PAGE: usize = 20;
 #[derive(Default, Copy, Clone, PartialEq)]
@@ -37,6 +38,8 @@ pub(in crate::activity) struct Filters {
     to: String,
     service: Service,
     failed: bool,
+    grouped: bool,
+    changes: devices::Show,
     page: usize,
 }
 fn day(text: &str) -> Result<Option<String>, &'static str> {
@@ -106,6 +109,10 @@ impl Filters {
     fn controls(&mut self, ui: &mut egui::Ui) {
         let before = self.clone();
         ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.grouped, false, "Por teste");
+            ui.selectable_value(&mut self.grouped, true, "Por equipamento");
+        });
+        ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .hint_text("IP, MAC ou série")
@@ -125,7 +132,11 @@ impl Filters {
                         ui.selectable_value(&mut self.service, service, service.label());
                     }
                 });
-            ui.checkbox(&mut self.failed, "Só sem resposta");
+            if self.grouped {
+                self.changes.controls(ui);
+            } else {
+                ui.checkbox(&mut self.failed, "Só sem resposta");
+            }
         });
         ui.horizontal_wrapped(|ui| {
             for (label, text) in [("De", &mut self.from), ("Até", &mut self.to)] {
@@ -143,7 +154,10 @@ impl Filters {
                 self.to = self.from.clone();
             }
             if ui.button("Limpar filtros").clicked() {
-                *self = Self::default();
+                *self = Self {
+                    grouped: self.grouped,
+                    ..Default::default()
+                };
             }
         });
         if *self != before {
@@ -198,6 +212,9 @@ impl Activity {
             return None;
         }
         self.connections.controls(ui);
+        if self.connections.grouped {
+            return self.grouped_report(ui);
+        }
         let rows = match self.connections.rows(&self.events) {
             Ok(v) => v,
             Err(e) => {
@@ -308,7 +325,7 @@ impl Activity {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture(n: usize) -> Activity {
+    pub(super) fn fixture(n: usize) -> Activity {
         let mut a = Activity::default();
         for i in 0..n {
             let s = Sample {
