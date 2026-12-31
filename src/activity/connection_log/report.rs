@@ -55,6 +55,8 @@ pub(in crate::activity) struct Filters {
     view: View,
     recurring: bool,
     unresolved: bool,
+    min_failures: usize,
+    longest_first: bool,
     changes: devices::Show,
     page: usize,
 }
@@ -181,6 +183,19 @@ impl Filters {
                 }
             }
         });
+        if self.view == View::Episodes {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Mínimo de falhas seguidas");
+                let mut minimum = self.min_failures.max(1);
+                if ui
+                    .add(egui::DragValue::new(&mut minimum).range(1..=10000))
+                    .changed()
+                {
+                    self.min_failures = minimum;
+                }
+                ui.checkbox(&mut self.longest_first, "Mais falhas primeiro");
+            });
+        }
         ui.horizontal_wrapped(|ui| {
             for (label, text) in [("De", &mut self.from), ("Até", &mut self.to)] {
                 ui.label(label);

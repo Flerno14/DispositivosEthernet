@@ -6,7 +6,7 @@ struct Episode {
     before: Option<usize>,
     first: usize,
     last: usize,
-    count: usize,
+    failures: Vec<usize>,
     recovery: Option<usize>,
 }
 
@@ -41,14 +41,14 @@ fn episodes(events: &VecDeque<Event>, filters: &Filters) -> Result<Vec<Episode>,
                 before = Some(index);
             } else if let Some(episode) = pending.as_mut() {
                 episode.last = index;
-                episode.count += 1;
+                episode.failures.push(index);
             } else {
                 pending = Some(Episode {
                     endpoint: row.endpoint.clone(),
                     before,
                     first: index,
                     last: index,
-                    count: 1,
+                    failures: vec![index],
                     recovery: None,
                 });
             }
@@ -56,7 +56,17 @@ fn episodes(events: &VecDeque<Event>, filters: &Filters) -> Result<Vec<Episode>,
         out.extend(pending);
     }
     // Event zero is the latest saved test, including when timestamps coincide.
-    out.sort_by_key(|ep| ep.last);
+    out.retain(|ep| ep.failures.len() >= filters.min_failures);
+    out.sort_by_key(|ep| {
+        (
+            std::cmp::Reverse(if filters.longest_first {
+                ep.failures.len()
+            } else {
+                0
+            }),
+            ep.last,
+        )
+    });
     Ok(out)
 }
 
@@ -74,7 +84,7 @@ fn export_episodes(events: &VecDeque<Event>, rows: &[Episode]) -> String {
             ep.before.map(time).unwrap_or(""),
             time(ep.first),
             time(ep.last),
-            &ep.count.to_string(),
+            &ep.failures.len().to_string(),
             ep.recovery.map(time).unwrap_or(""),
             ep.status(),
         ];
@@ -127,7 +137,7 @@ impl Activity {
                     },
                     ep.status(),
                 );
-                ui.label(format!("Falhas seguidas {}", ep.count));
+                ui.label(format!("Falhas seguidas {}", ep.failures.len()));
             });
             ui.horizontal_wrapped(|ui| {
                 ui.monospace(&e.mac);
@@ -142,7 +152,7 @@ impl Activity {
                 } else {
                     caption(ui, "Sem resposta anterior no período");
                 }
-                if ep.count == 1 {
+                if ep.failures.len() == 1 {
                     ui.label(format!("Falha · {}", e.when));
                 } else {
                     ui.label(format!("Primeira falha · {}", self.events[ep.first].when));
@@ -152,6 +162,22 @@ impl Activity {
                     ui.colored_label(DARK_GREEN, format!("Retorno · {}", self.events[i].when));
                 }
             });
+            if ep.failures.len() > 1 {
+                egui::CollapsingHeader::new("Horários das falhas")
+                    .id_salt((
+                        "episode_times",
+                        &e.target,
+                        &e.mac,
+                        &ep.endpoint,
+                        ep.last,
+                        &e.when,
+                    ))
+                    .show(ui, |ui| {
+                        for (i, &index) in ep.failures.iter().enumerate() {
+                            ui.label(format!("{} · {}", i + 1, self.events[index].when));
+                        }
+                    });
+            }
         }
         save.then(|| (export_episodes(&self.events, &rows), rows.len()))
     }
@@ -187,7 +213,7 @@ mod tests {
                 before: Some(5),
                 first: 4,
                 last: 3,
-                count: 2,
+                failures: vec![4, 3],
                 recovery: Some(2)
             }
         );
@@ -222,7 +248,7 @@ mod tests {
         let a = setup(&[false]);
         let rows = episodes(&a.events, &a.connections).unwrap();
         assert_eq!(
-            (rows[0].before, rows[0].count, rows[0].recovery),
+            (rows[0].before, rows[0].failures.len(), rows[0].recovery),
             (None, 1, None)
         );
     }
@@ -252,5 +278,38 @@ mod tests {
             });
             assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Exportar CSV" && t.pos.x+t.galley.size().x<=width)));
         }
+    }
+    #[test]
+    fn threshold_and_order_preserve_recovery_and_ties() {
+        let mut a = setup(&[
+            false, true, false, false, true, false, false, false, true, false, false,
+        ]);
+        a.connections.min_failures = 2;
+        let rows = episodes(&a.events, &a.connections).unwrap();
+        assert_eq!(rows.iter().map(|r| r.last).collect::<Vec<_>>(), [2, 5, 9]);
+        a.connections.longest_first = true;
+        let rows = episodes(&a.events, &a.connections).unwrap();
+        assert_eq!(rows.iter().map(|r| r.last).collect::<Vec<_>>(), [5, 2, 9]);
+        assert_eq!(rows[0].failures, [7, 6, 5]);
+        assert_eq!(rows[0].recovery, Some(4));
+        let csv = export_episodes(&a.events, &rows);
+        assert_eq!(csv.lines().count(), 4);
+        for (line, expected) in csv.lines().skip(1).zip([3, 2, 2]) {
+            assert_eq!(
+                line.rsplit(';').nth(2).unwrap(),
+                csv_value(&expected.to_string())
+            );
+        }
+        a.connections.unresolved = true;
+        assert!(episodes(&a.events, &a.connections).unwrap().is_empty());
+    }
+    #[test]
+    fn threshold_counts_only_attempts_of_the_same_service() {
+        let mut a = setup(&[false, false, false]);
+        a.events[1].connection.as_mut().unwrap().web_port = 8443;
+        a.connections.min_failures = 2;
+        let rows = episodes(&a.events, &a.connections).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].failures, [2, 0]);
     }
 }

@@ -1,8 +1,9 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.35.0 • Windows
+Versão 6.36.0 • Windows
 
 Histórico > Conectividade > Episódios
+Escolha o mínimo de falhas seguidas e use Mais falhas primeiro para priorizar os episódios com mais testes sem resposta. Em caso de empate, a falha mais recente vem primeiro. O CSV segue o mesmo filtro e a mesma ordem. Expanda Horários das falhas para consultar cada medição da sequência em ordem cronológica. Limpar filtros restaura a ordem por recência.
 Cada sequência de testes sem resposta do mesmo serviço forma um episódio. A primeira resposta posterior no período encerra a sequência. A lista mostra a resposta anterior, a primeira e a última falha e o retorno observado, quando disponíveis. A ordem considera a falha mais recente. Os horários são os das medições e não determinam a duração da interrupção.
 Só sem retorno mostra sequências sem resposta posterior nos testes filtrados, mesmo que o equipamento já tenha voltado a responder fora do período. Os grupos seguem os critérios de Recorrência. A opção Só falhas repetidas da aba Recorrência não interfere aqui. O CSV inclui todas as páginas filtradas.
 
@@ -67,7 +68,7 @@ Aprove individualmente os equipamentos com o mesmo acesso. Informe usuário e se
 Exporte o relatório antes de fechar. Revalidar falhas repete somente leituras e exige nova aprovação. Em caso de resultado incerto, confira a câmera em uma nova busca antes de prosseguir. Os equipamentos já confirmados mantêm as alterações.
 
 Central de atualizações > Versões anteriores
-Use Localizar backups para listar as cópias .bak geradas pelo atualizador com o mesmo nome base na pasta do executável. A lista identifica a versão indicada pelo nome. A restauração exige versão anterior, mesma arquitetura, assinatura Ed25519 do manifesto, tamanho e SHA-256 válidos. O catálogo incorporado contém as versões de 6.17.0 a 6.34.0 e permite a conferência offline.
+Use Localizar backups para listar as cópias .bak geradas pelo atualizador com o mesmo nome base na pasta do executável. A lista identifica a versão indicada pelo nome. A restauração exige versão anterior, mesma arquitetura, assinatura Ed25519 do manifesto, tamanho e SHA-256 válidos. O catálogo incorporado contém as versões de 6.17.0 a 6.35.0 e permite a conferência offline.
 Salve seu trabalho, encerre as operações e volte à Descoberta. Confirme a versão que deseja restaurar. O aplicativo preserva a cópia escolhida e cria outra do executável atual. O retorno altera somente o programa. Dados e preferências não voltam à versão anterior. Para evitar a reinstalação imediata, a instalação automática fica desligada ao confirmar. Reative-a quando desejar. A Central registra o resultado da tentativa no histórico desta arquitetura.
 A limpeza automática é opcional e vem desligada. Quando ativada, uma vez por abertura em repouso, preserva a quantidade escolhida das cópias verificadas mais recentes. Arquivos desconhecidos, incompatíveis ou sem assinatura verificável são preservados. A ordem segue o horário de criação indicado no nome pelo atualizador. A exclusão é definitiva.
 
