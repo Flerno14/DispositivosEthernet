@@ -31,6 +31,8 @@ try {
     if(@($rows|Where-Object {!$_.receipt}).Count -ne 1){throw 'Corruption'}
     if(@($rows.name | Sort-Object -Unique).Count -ne 26){throw 'Duplicates'}
     if(@($rows|Where-Object {$_.receipt.serial -eq 'SN1'}).Count -ne 25){throw 'Identity'}
+    $utc=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    foreach($row in $rows){if($row.receipt -and (!$row.receipt.createdUnix -or [Math]::Abs($utc-$row.receipt.createdUnix) -gt 300)){throw "UTC timestamp"}}
     if(($rows|ConvertTo-Json -Depth 6) -match 'sample-content'){throw 'Content'}
     $rejected=$false
     try{$null=$list.Invoke($null,@($root.PSObject.BaseObject,'../outside.debackup'))}catch{$rejected=$true}

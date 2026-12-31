@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn signed_legacy_manifests() {
         let offers = catalog::archives().unwrap();
-        for minor in 17..=38 {
+        for minor in 17..=39 {
             assert!(offers
                 .iter()
                 .any(|o| o.version == format!("6.{minor}.0") && o.file.arch == ARCH));
@@ -303,7 +303,7 @@ mod tests {
         let root = folder();
         let exe = root.join("Teste.exe");
         fs::write(&exe, b"previous executable").unwrap();
-        let backup = root.join("Teste.6.38.0-12-1700000000000000000.bak");
+        let backup = root.join("Teste.6.39.0-12-1700000000000000000.bak");
         fs::copy(std::env::var_os("DE_PREVIOUS_EXE").unwrap(), &backup).unwrap();
         let offers = catalog::archives().unwrap();
         let item = scan(&exe, &offers, 0).unwrap().items.remove(0);

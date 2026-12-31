@@ -6,6 +6,7 @@ pub(super) struct Coverage {
     pub open: bool,
     query: String,
     pending: bool,
+    limit: u64,
     page: usize,
 }
 
@@ -14,6 +15,44 @@ struct Entry<'a> {
     status: &'static str,
     latest: Option<&'a Value>,
     count: usize,
+    days: Option<u64>,
+    limit: u64,
+    attention: bool,
+}
+
+impl Entry<'_> {
+    fn assess(&mut self, now: u64, limit: u64, full: bool) {
+        self.limit = limit;
+        let Some(r) = self.latest else {
+            return;
+        };
+        self.days = None;
+        self.attention = true;
+        let Some(t) = r["createdUnix"].as_u64() else {
+            self.status = "Data de criação indisponível";
+            return;
+        };
+        let Some(seconds) = now.checked_sub(t) else {
+            self.status = "Data futura · conferir relógio";
+            return;
+        };
+        let days = seconds / 86400;
+        self.days = Some(days);
+        if limit != 0 && days >= limit {
+            self.status = if full {
+                "Prazo atingido"
+            } else {
+                "Prazo a confirmar"
+            };
+        } else {
+            self.attention = false;
+            self.status = if limit == 0 {
+                "Com cópia verificada"
+            } else {
+                "Dentro do prazo"
+            };
+        }
+    }
 }
 
 fn key(s: &str) -> String {
@@ -57,6 +96,9 @@ fn collect<'a>(devices: &'a [Device], rows: &'a [Value], full: bool) -> Vec<Entr
                 status: "",
                 latest: None,
                 count: 0,
+                days: None,
+                limit: 0,
+                attention: true,
             };
             item.status = if d.blocked() {
                 "Identidade em conflito"
@@ -69,6 +111,7 @@ fn collect<'a>(devices: &'a [Device], rows: &'a [Value], full: bool) -> Vec<Entr
             {
                 item.count = count;
                 item.latest = Some(r);
+                item.attention = false;
                 "Com cópia verificada"
             } else if !full {
                 "Consulta pendente"
@@ -83,7 +126,7 @@ fn collect<'a>(devices: &'a [Device], rows: &'a [Value], full: bool) -> Vec<Entr
 }
 
 fn report(rows: &[Entry<'_>], full: bool) -> String {
-    let mut csv=String::from("\u{feff}Consulta;IP;MAC;Modelo;Série;Apelido;Cliente;Situação;Cópias verificadas;Última criação UTC;Método;Firmware da cópia\r\n");
+    let mut csv=String::from("\u{feff}Consulta;IP;MAC;Modelo;Série;Apelido;Cliente;Situação;Cópias verificadas;Última criação UTC;Método;Firmware da cópia;Dias completos;Prazo em dias\r\n");
     for row in rows {
         let d = row.d;
         let field_or_blank = |name| row.latest.map(|r| field(r, name)).unwrap_or("");
@@ -101,6 +144,12 @@ fn report(rows: &[Entry<'_>], full: bool) -> String {
             field_or_blank("created"),
             field_or_blank("method"),
             field_or_blank("firmware"),
+            &row.days.map(|v| v.to_string()).unwrap_or_default(),
+            &if row.limit == 0 {
+                String::new()
+            } else {
+                row.limit.to_string()
+            },
         ];
         csv.push_str(&fields.map(activity::csv_value).join(";"));
         csv.push_str("\r\n");
@@ -114,7 +163,7 @@ impl Coverage {
         all.into_iter()
             .filter(|item| {
                 let d = item.d;
-                (!self.pending || item.latest.is_none())
+                (!self.pending || item.attention)
                     && (q.is_empty()
                         || [
                             d.ip.as_str(),
@@ -145,7 +194,7 @@ impl Coverage {
                 "Consulta parcial. Conclua a leitura para confirmar as pendências.",
             );
         }
-        let all = collect(devices, rows, full);
+        let mut all = collect(devices, rows, full);
         if all.is_empty() {
             caption(ui, "Faça uma busca que identifique equipamentos com vídeo.");
             return None;
@@ -169,9 +218,32 @@ impl Coverage {
             if ui.button("Limpar filtros").clicked() {
                 self.query.clear();
                 self.pending = false;
+                self.limit = 0;
                 self.page = 0;
             }
         });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Revisar após");
+            for (days, label) in [
+                (0, "Sem prazo"),
+                (7, "7 dias"),
+                (30, "30 dias"),
+                (90, "90 dias"),
+            ] {
+                if ui.selectable_value(&mut self.limit, days, label).changed() {
+                    self.page = 0;
+                }
+            }
+        });
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        for item in &mut all {
+            item.assess(now, self.limit, full);
+        }
+        let pending = all.iter().filter(|item| item.attention).count();
+        caption(ui,&format!("Pendências na busca · {pending} de {}. A idade usa dias completos desde a criação em UTC.",all.len()));
         let list = self.filtered(all);
         if list.is_empty() {
             caption(ui, "Nenhum equipamento corresponde aos filtros.");
@@ -210,7 +282,7 @@ impl Coverage {
                 ui.strong(&d.ip);
                 ui.label(&d.model);
                 ui.colored_label(
-                    if item.latest.is_some() {
+                    if !item.attention {
                         DARK_GREEN
                     } else {
                         NEW_DEVICE
@@ -227,6 +299,16 @@ impl Coverage {
                 }
             });
             if let Some(r) = item.latest {
+                if let Some(days) = item.days {
+                    caption(
+                        ui,
+                        &match days {
+                            0 => "Há menos de 24 horas".into(),
+                            1 => "Há 1 dia".into(),
+                            n => format!("Há {n} dias"),
+                        },
+                    );
+                }
                 let created = field(r, "created");
                 caption(
                     ui,
@@ -335,5 +417,40 @@ mod tests {
                 .count(),
             26
         );
+    }
+    #[test]
+    fn age_threshold_in_utc_and_partial_scan() {
+        let devices = [device("demo")];
+        let mut rows = [row("demo", "")];
+        rows[0]["receipt"]["createdUnix"] = json!(100);
+        let mut all = collect(&devices, &rows, true);
+        let item = &mut all[0];
+        item.assess(100 + 7 * 86400 - 1, 7, true);
+        assert!(!item.attention && item.days == Some(6));
+        item.assess(100 + 7 * 86400, 7, false);
+        assert_eq!(item.status, "Prazo a confirmar");
+        item.assess(100 + 7 * 86400, 7, true);
+        assert_eq!(item.status, "Prazo atingido");
+        assert!(report(&all, true).contains(";\"7\";\"7\"\r\n"));
+        all[0].assess(100 + 90 * 86400, 0, true);
+        assert!(!all[0].attention);
+    }
+    #[test]
+    fn clock_anomalies_are_pending_and_do_not_underflow() {
+        let devices = [device("demo")];
+        let mut rows = [row("demo", "")];
+        let mut all = collect(&devices, &rows, true);
+        all[0].assess(100, 0, true);
+        assert_eq!(all[0].status, "Data de criação indisponível");
+        drop(all);
+        rows[0]["receipt"]["createdUnix"] = json!(200);
+        let mut all = collect(&devices, &rows, true);
+        all[0].assess(100, 30, true);
+        assert!(all[0].days.is_none() && all[0].status.contains("futura"));
+        let state = Coverage {
+            pending: true,
+            ..Default::default()
+        };
+        assert_eq!(state.filtered(all).len(), 1);
     }
 }

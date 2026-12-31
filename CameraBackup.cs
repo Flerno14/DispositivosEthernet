@@ -184,7 +184,13 @@ internal static class CameraBackup {
                     (expected!=null&&expected!=sha256)||Hash(reader.ReadBytes(size))!=sha256)throw new InvalidDataException();
                 var method=reader.BaseStream.Position==reader.BaseStream.Length?"ONVIF":reader.ReadString();
                 if(reader.BaseStream.Position!=reader.BaseStream.Length || (method!="ONVIF" && method!="CGI" && method!="SDK"))throw new InvalidDataException();
-                return new {file=display,model,serial,hardware,firmware,created,sha256,size,method};
+                DateTime instant;
+                long? createdUnix=null;
+                if(DateTime.TryParseExact(created,"o",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.RoundtripKind,out instant) && instant.Kind==DateTimeKind.Utc){
+                    var epoch=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc);
+                    if(instant>=epoch)createdUnix=(instant.Ticks-epoch.Ticks)/TimeSpan.TicksPerSecond;
+                }
+                return new {file=display,model,serial,hardware,firmware,created,createdUnix,sha256,size,method};
             }
         }finally{Array.Clear(raw,0,raw.Length);}
     }
