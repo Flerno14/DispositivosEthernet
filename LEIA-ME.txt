@@ -1,6 +1,10 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.28.0 • Windows
+Versão 6.29.0 • Windows
+
+Histórico > Conectividade > Recorrência
+Compare as respostas de Ping, painel web, RTSP e serviço TCP nos testes salvos do perfil. Cada linha reúne o mesmo MAC válido, série, IP de destino, interface e IP local, protocolo e porta. Testes sem MAC válido e serviços não testados ficam de fora. A taxa de resposta considera só as tentativas registradas e não mede tempo de disponibilidade.
+Use Só falhas repetidas para localizar duas ou mais tentativas sem resposta no período, mesmo intercaladas com respostas. Confira a sequência atual e a maior sequência de falhas, o horário da última falha e os dez resultados mais recentes. O CSV inclui todas as páginas filtradas.
 
 Histórico > Conectividade > Por equipamento
 Veja uma linha por MAC e número de série no período escolhido. Registros sem série ficam separados dos que têm série. O resumo usa os dois testes detalhados mais recentes do serviço no período. A pesquisa por IP considera o endereço mais recente desse conjunto. Os resultados são históricos e não indicam disponibilidade em tempo real.
@@ -10,12 +14,12 @@ Exportar CSV salva uma linha por equipamento filtrado, com as datas, o resultado
 Histórico > Conectividade
 Filtre os testes detalhados do perfil por IP do equipamento, MAC, série, período local e serviço. As datas usam DD/MM/AAAA e incluem todo o dia. Deixe um limite em branco para não restringir esse lado do intervalo. Hoje usa a data do PC.
 Só sem resposta considera apenas o serviço escolhido. Em Todos os serviços, indica pelo menos uma tentativa sem resposta, inclusive ping. Um serviço não testado não conta como falha. Um ping sem resposta não comprova indisponibilidade.
-Exportar CSV grava uma linha por teste filtrado, incluindo todos os serviços daquele teste e os registros das demais páginas. O arquivo contém dados de rede e identificação. Compartilhe somente com pessoas autorizadas. Os resumos antigos continuam na aba Operações. Consultar ou exportar não inicia novas conexões.
+Na aba Por teste, Exportar CSV grava uma linha por teste filtrado, incluindo todos os serviços daquele teste e os registros das demais páginas. O arquivo contém dados de rede e identificação. Compartilhe somente com pessoas autorizadas. Os resumos antigos continuam na aba Operações. Consultar ou exportar não inicia novas conexões.
 
 Diagnóstico de rede > Histórico de conexão
 Após Testar conexão, consulte os últimos testes do equipamento no perfil atual. Em Histórico de operações, expanda Detalhes da conexão e use Copiar comparação. Os serviços sem resposta aparecem no filtro de atenção. Falha de ping sozinha não comprova indisponibilidade.
 Cada resultado é comparado ao teste detalhado anterior com o mesmo MAC e série compatível. A comparação informa mudanças de IP, interface, protocolo ou porta separadamente. Sem série disponível, a associação usa o MAC. A consulta do histórico não faz novos testes.
-Os registros anteriores à versão 6.28.0 conservam o resumo. Os detalhes fazem parte das 500 operações do perfil e são removidos junto com o histórico. O relatório inclui dados de rede e identidade. Compartilhe apenas com pessoas autorizadas.
+Os registros anteriores à versão 6.26.0 conservam o resumo. Os detalhes fazem parte das 500 operações do perfil e são removidos junto com o histórico. O relatório inclui dados de rede e identidade. Compartilhe apenas com pessoas autorizadas.
 
 Descoberta e Configuração > Diagnóstico de rede
 Selecione um equipamento e expanda Diagnóstico de rede. Em telas estreitas, abra Ações do dispositivo na Descoberta. O diagnóstico compara os dados da busca com a interface selecionada. Alterações ainda em edição não entram na análise.

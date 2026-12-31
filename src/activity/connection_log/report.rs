@@ -1,5 +1,13 @@
 use super::*;
 mod devices;
+mod trends;
+#[derive(Clone, Copy, Default, PartialEq)]
+enum View {
+    #[default]
+    Tests,
+    Devices,
+    Trends,
+}
 
 const PAGE: usize = 20;
 #[derive(Default, Copy, Clone, PartialEq)]
@@ -38,7 +46,8 @@ pub(in crate::activity) struct Filters {
     to: String,
     service: Service,
     failed: bool,
-    grouped: bool,
+    view: View,
+    recurring: bool,
     changes: devices::Show,
     page: usize,
 }
@@ -109,8 +118,9 @@ impl Filters {
     fn controls(&mut self, ui: &mut egui::Ui) {
         let before = self.clone();
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.grouped, false, "Por teste");
-            ui.selectable_value(&mut self.grouped, true, "Por equipamento");
+            ui.selectable_value(&mut self.view, View::Tests, "Por teste");
+            ui.selectable_value(&mut self.view, View::Devices, "Por equipamento");
+            ui.selectable_value(&mut self.view, View::Trends, "Recorrência");
         });
         ui.horizontal_wrapped(|ui| {
             ui.add(
@@ -132,7 +142,9 @@ impl Filters {
                         ui.selectable_value(&mut self.service, service, service.label());
                     }
                 });
-            if self.grouped {
+            if self.view == View::Trends {
+                ui.checkbox(&mut self.recurring, "Só falhas repetidas");
+            } else if self.view == View::Devices {
                 self.changes.controls(ui);
             } else {
                 ui.checkbox(&mut self.failed, "Só sem resposta");
@@ -155,7 +167,7 @@ impl Filters {
             }
             if ui.button("Limpar filtros").clicked() {
                 *self = Self {
-                    grouped: self.grouped,
+                    view: self.view,
                     ..Default::default()
                 };
             }
@@ -212,7 +224,10 @@ impl Activity {
             return None;
         }
         self.connections.controls(ui);
-        if self.connections.grouped {
+        if self.connections.view == View::Trends {
+            return self.trends_report(ui);
+        }
+        if self.connections.view == View::Devices {
             return self.grouped_report(ui);
         }
         let rows = match self.connections.rows(&self.events) {
@@ -450,4 +465,28 @@ mod tests {
             assert!(out.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Exportar CSV" && t.pos.x+t.galley.size().x<=w)));
         }
     }
+}
+
+fn paginate(ui: &mut egui::Ui, page: &mut usize, len: usize) -> usize {
+    let pages = len.div_ceil(PAGE);
+
+    *page = (*page).min(pages.saturating_sub(1));
+    if pages > 1 {
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(*page > 0, egui::Button::new("Anterior"))
+                .clicked()
+            {
+                *page -= 1;
+            }
+            ui.label(format!("Página {} de {pages}", *page + 1));
+            if ui
+                .add_enabled(*page + 1 < pages, egui::Button::new("Próxima"))
+                .clicked()
+            {
+                *page += 1;
+            }
+        });
+    }
+    *page * PAGE
 }

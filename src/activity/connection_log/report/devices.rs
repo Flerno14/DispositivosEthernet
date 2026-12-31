@@ -210,27 +210,8 @@ impl Activity {
             .button("Exportar CSV")
             .on_hover_text("Uma linha por equipamento filtrado, incluindo as demais páginas.")
             .clicked();
-        let pages = rows.len().div_ceil(PAGE);
-        let page = &mut self.connections.page;
-        *page = (*page).min(pages - 1);
-        if pages > 1 {
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(*page > 0, egui::Button::new("Anterior"))
-                    .clicked()
-                {
-                    *page -= 1;
-                }
-                ui.label(format!("Página {} de {pages}", *page + 1));
-                if ui
-                    .add_enabled(*page + 1 < pages, egui::Button::new("Próxima"))
-                    .clicked()
-                {
-                    *page += 1;
-                }
-            });
-        }
-        for row in rows.iter().skip(*page * PAGE).take(PAGE) {
+        let start = paginate(ui, &mut self.connections.page, rows.len());
+        for row in rows.iter().skip(start).take(PAGE) {
             let e = &self.events[row.index];
             ui.separator();
             ui.horizontal_wrapped(|ui| {
@@ -348,7 +329,7 @@ mod checks {
         let rows = entries(&a.events, &f).unwrap();
         assert_eq!(rows.len(), 26);
         assert_eq!(export(&a.events, &rows, Service::All).lines().count(), 27);
-        a.connections.grouped = true;
+        a.connections.view = View::Devices;
         let ctx = egui::Context::default();
         for w in [320., 780., 410., 1200.] {
             let result = ctx.run(
