@@ -43,7 +43,7 @@ impl Updates {
         }
     }
     fn restore_version(&mut self, ctx: &egui::Context, item: CopyInfo) {
-        if self.job.is_some() || self.ready.is_some() || !item.valid {
+        if self.job.is_some() || self.ready.is_some() || item.verification.is_err() {
             return;
         }
         let prior = self.prefs.clone();
@@ -80,6 +80,9 @@ impl Updates {
         if let Some(item) = self.versions.selected.clone() {
             ui.separator();
             ui.strong(format!("Restaurar a versão {}?", item.version));
+            if !item.notes.is_empty() {
+                caption(ui, &item.notes);
+            }
             ui.label("Salve seu trabalho. O aplicativo será reiniciado e a versão atual ficará em uma cópia de segurança. Os dados locais não serão restaurados.");
             ui.label("A instalação automática será desligada e a consulta automática será adiada por 24 horas.");
             if !idle {
@@ -151,12 +154,35 @@ impl Updates {
                 "Encerre as operações e volte à Descoberta para restaurar.",
             );
         }
-        for item in items {
+        let plan = self.versions.listing.cleanup_indices(self.prefs.keep);
+        let verified = items
+            .iter()
+            .filter(|item| item.verification.is_ok())
+            .count();
+        if !items.is_empty() {
+            caption(
+                ui,
+                &format!(
+                    "Restauráveis · {verified}    Indisponíveis · {}",
+                    items.len() - verified
+                ),
+            );
+            if enabled {
+                let bytes = plan.iter().map(|&i| items[i].size as f64).sum::<f64>();
+                ui.label(format!(
+                    "Previsão para a próxima abertura · {} cópias · {:.1} MB",
+                    plan.len(),
+                    bytes / 1e6
+                ));
+                caption(ui,"Estimativa da última consulta. Os arquivos serão verificados novamente antes da limpeza.");
+            }
+        }
+        for (index, item) in items.iter().enumerate() {
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 ui.strong(&item.version);
                 ui.label(format!("{:.1} MB", item.size as f64 / 1e6));
-                if item.valid {
+                if item.verification.is_ok() {
                     ui.colored_label(crate::DARK_GREEN, "Verificada");
                     if ui
                         .add_enabled(idle && self.job.is_none(), egui::Button::new("Restaurar"))
@@ -165,9 +191,21 @@ impl Updates {
                         self.versions.selected = Some(item.clone());
                     }
                 } else {
-                    ui.label("Incompatível ou não verificada");
+                    if let Err(reason) = &item.verification {
+                        ui.colored_label(egui::Color32::DARK_RED, reason);
+                    }
                 }
             });
+            if plan.binary_search(&index).is_ok() {
+                ui.colored_label(egui::Color32::from_rgb(150, 76, 0), "Prevista para limpeza");
+            }
+            if !item.notes.is_empty() {
+                egui::CollapsingHeader::new("Notas da versão")
+                    .id_salt(&item.path)
+                    .show(ui, |ui| {
+                        ui.label(&item.notes);
+                    });
+            }
             if let Some(name) = item.path.file_name() {
                 ui.add(egui::Label::new(name.to_string_lossy().as_ref()).wrap());
             }
@@ -188,7 +226,8 @@ mod tests {
             size: 500,
             version: "6.34.0".into(),
             time: 1,
-            valid: true,
+            verification: Ok(()),
+            notes: "Notas da versão".into(),
         });
         let ctx = egui::Context::default();
         for width in [320., 410., 780., 1200.] {

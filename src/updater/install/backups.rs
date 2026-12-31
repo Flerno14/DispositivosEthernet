@@ -15,7 +15,8 @@ pub(in crate::updater) struct CopyInfo {
     pub version: String,
     pub size: u64,
     pub time: u64,
-    pub valid: bool,
+    pub verification: Result<()>,
+    pub notes: String,
 }
 
 #[derive(Default)]
@@ -23,6 +24,22 @@ pub(in crate::updater) struct Listing {
     pub items: Vec<CopyInfo>,
     pub removed: usize,
     pub errors: usize,
+}
+
+impl Listing {
+    // The list is sorted newest first. Invalid files never consume a retention slot.
+    pub fn cleanup_indices(&self, keep: u8) -> Vec<usize> {
+        if !(1..=10).contains(&keep) {
+            return Vec::new();
+        }
+        self.items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.verification.is_ok())
+            .skip(keep as usize)
+            .map(|(i, _)| i)
+            .collect()
+    }
 }
 
 fn identify(exe: &Path, path: &Path) -> Option<(String, u64)> {
@@ -57,7 +74,7 @@ fn open_checked(path: &Path, spec: &Binary, delete: bool) -> Result<File> {
         .share_mode(FILE_SHARE_READ)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
-        .map_err(disk)?;
+        .map_err(|e| format!("Não foi possível acessar a cópia. {e}"))?;
     let meta = file.metadata().map_err(disk)?;
     if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err("Cópia indireta ou inválida.".into());
@@ -98,28 +115,36 @@ fn scan(exe: &Path, offers: &[Offer], keep: u8) -> Result<Listing> {
         if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             continue;
         }
-        let valid = catalog::version(&version)? < catalog::version(CURRENT)?
-            && offers
-                .iter()
-                .find(|o| o.version == version)
-                .is_some_and(|o| open_checked(&path, &o.file, false).is_ok());
+        let offer = offers.iter().find(|o| o.version == version);
+        let verification = match catalog::version(&version)?.cmp(&catalog::version(CURRENT)?) {
+            std::cmp::Ordering::Equal => Err("Mesma versão instalada.".into()),
+            std::cmp::Ordering::Greater => Err("Versão posterior à instalada.".into()),
+            std::cmp::Ordering::Less => match offer {
+                None => Err("Versão sem manifesto no catálogo local.".into()),
+                Some(o) => open_checked(&path, &o.file, false).map(|_| ()),
+            },
+        };
+        let notes = offer
+            .filter(|_| verification.is_ok())
+            .map(|o| o.notes.clone())
+            .unwrap_or_default();
         list.items.push(CopyInfo {
             path,
             version,
             time,
             size: meta.len(),
-            valid,
+            verification,
+            notes,
         });
     }
     list.items.sort_by_key(|item| std::cmp::Reverse(item.time));
-    if (1..=10).contains(&keep) {
-        let mut remaining = keep;
+    let plan = list.cleanup_indices(keep);
+    if !plan.is_empty() {
+        let mut index = 0;
         list.items.retain(|item| {
-            if !item.valid {
-                return true;
-            }
-            if remaining > 0 {
-                remaining -= 1;
+            let candidate = plan.binary_search(&index).is_ok();
+            index += 1;
+            if !candidate {
                 return true;
             }
             let Some(o) = offers.iter().find(|o| o.version == item.version) else {
@@ -145,7 +170,7 @@ pub(in crate::updater) fn list(keep: u8) -> Result<Listing> {
 
 fn stage(exe: &Path, item: &CopyInfo, offer: Offer) -> Result<Download> {
     let (version, _) = identify(exe, &item.path).ok_or("Nome de backup inválido.")?;
-    if !item.valid
+    if item.verification.is_err()
         || version != item.version
         || version != offer.version
         || catalog::version(&version)? >= catalog::version(CURRENT)?
@@ -214,7 +239,7 @@ mod tests {
     #[test]
     fn signed_legacy_manifests() {
         let offers = catalog::archives().unwrap();
-        for minor in 17..=35 {
+        for minor in 17..=36 {
             assert!(offers
                 .iter()
                 .any(|o| o.version == format!("6.{minor}.0") && o.file.arch == ARCH));
@@ -237,6 +262,14 @@ mod tests {
         let list = scan(&exe, std::slice::from_ref(&offer), 0).unwrap();
         assert_eq!(list.items.len(), 4);
         assert_eq!(list.removed, 0);
+        assert_eq!(list.cleanup_indices(2), vec![3]);
+        assert!(list.cleanup_indices(0).is_empty());
+        assert!(list.cleanup_indices(11).is_empty());
+        assert!(list.items[0]
+            .verification
+            .as_ref()
+            .unwrap_err()
+            .contains("Tamanho"));
         let list = scan(&exe, &[offer], 2).unwrap();
         assert_eq!(list.removed, 1);
         assert!(!backups[0].exists() && other.exists());
@@ -270,11 +303,11 @@ mod tests {
         let root = folder();
         let exe = root.join("Teste.exe");
         fs::write(&exe, b"previous executable").unwrap();
-        let backup = root.join("Teste.6.35.0-12-1700000000000000000.bak");
+        let backup = root.join("Teste.6.36.0-12-1700000000000000000.bak");
         fs::copy(std::env::var_os("DE_PREVIOUS_EXE").unwrap(), &backup).unwrap();
         let offers = catalog::archives().unwrap();
         let item = scan(&exe, &offers, 0).unwrap().items.remove(0);
-        assert!(item.valid);
+        assert!(item.verification.is_ok());
         let offer = offers
             .into_iter()
             .find(|o| o.version == item.version)
@@ -323,5 +356,31 @@ mod tests {
             thread::sleep(Duration::from_millis(100));
         }
         panic!("Perfil ainda em uso");
+    }
+    #[test]
+    fn unavailable_backups_explain_reason_and_are_never_removed() {
+        let root = folder();
+        let exe = root.join("App.exe");
+        let (offer, data) = fake_offer();
+        for version in [CURRENT, "99.0.0", "5.0.0", "6.34.0"] {
+            fs::write(
+                root.join(format!("App.{version}-12-1700000000000000000.bak")),
+                vec![1u8; data.len()],
+            )
+            .unwrap();
+        }
+        let list = scan(&exe, &[offer], 1).unwrap();
+        assert_eq!(list.items.len(), 4);
+        for (v, reason) in [
+            (CURRENT, "Mesma"),
+            ("99.0.0", "posterior"),
+            ("5.0.0", "sem manifesto"),
+            ("6.34.0", "SHA-256"),
+        ] {
+            let item = list.items.iter().find(|i| i.version == v).unwrap();
+            assert!(item.verification.as_ref().unwrap_err().contains(reason));
+            assert!(item.notes.is_empty() && item.path.exists());
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 }

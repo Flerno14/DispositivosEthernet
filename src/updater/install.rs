@@ -52,15 +52,15 @@ fn unique() -> String {
     )
 }
 fn check(file: &mut File, spec: &Binary) -> Result<()> {
-    let bad = "Executável incompleto, adulterado ou de arquitetura incorreta.";
+    let bad = "Formato de executável ou arquitetura incompatível.";
     if file.metadata().map_err(disk)?.len() != spec.size {
-        return Err(bad.into());
+        return Err("Tamanho diferente do manifesto assinado.".into());
     }
     file.rewind().map_err(disk)?;
     let mut hash = Sha256::new();
     std::io::copy(file, &mut hash).map_err(disk)?;
     if !format!("{:x}", hash.finalize()).eq_ignore_ascii_case(&spec.sha256) {
-        return Err(bad.into());
+        return Err("SHA-256 diferente do manifesto assinado.".into());
     }
     file.rewind().map_err(disk)?;
     let mut dos = [0u8; 64];
