@@ -1,4 +1,5 @@
 use super::*;
+mod timeline;
 
 #[derive(Default)]
 struct Row {
@@ -143,6 +144,7 @@ impl Activity {
             .button("Exportar CSV")
             .on_hover_text("Inclui todas as páginas filtradas.")
             .clicked();
+        let mut detail = None;
         let start = paginate(ui, &mut self.connections.page, rows.len());
         for row in rows.iter().skip(start).take(PAGE) {
             let (i, ok) = row.attempts[0];
@@ -190,8 +192,11 @@ impl Activity {
                     ));
                 }
             });
+            if let Some(csv) = timeline::show(ui, &self.events, row) {
+                detail = Some(csv);
+            }
         }
-        save.then(|| (export(&self.events, &rows), rows.len()))
+        detail.or_else(|| save.then(|| (export(&self.events, &rows), rows.len())))
     }
 }
 

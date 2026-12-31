@@ -1,6 +1,10 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.29.0 • Windows
+Versão 6.30.0 • Windows
+
+Histórico > Conectividade > Recorrência > Linha do tempo
+Expanda um serviço para ver os testes do mais recente ao mais antigo. Cada resultado é comparado ao teste anterior do mesmo grupo dentro do período. Recuperação indica a primeira resposta depois de uma ou mais falhas. O horário é o da medição e não determina o instante real da mudança. Só mudanças mostra perdas e recuperações observadas. O primeiro teste do período serve de referência.
+Exportar linha do tempo salva todas as páginas desse serviço com o filtro de mudanças aplicado. A latência em milissegundos só aparece para respostas de ping com medição. Exportar CSV no topo continua salvando o resumo de todos os grupos.
 
 Histórico > Conectividade > Recorrência
 Compare as respostas de Ping, painel web, RTSP e serviço TCP nos testes salvos do perfil. Cada linha reúne o mesmo MAC válido, série, IP de destino, interface e IP local, protocolo e porta. Testes sem MAC válido e serviços não testados ficam de fora. A taxa de resposta considera só as tentativas registradas e não mede tempo de disponibilidade.
