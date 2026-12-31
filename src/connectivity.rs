@@ -176,6 +176,7 @@ impl App {
         for line in &lines {
             ui.add(egui::Label::new(line).wrap());
         }
+        self.activity.connection_history(ui, d);
         (start, lines.join("\r\n"))
     }
 }
@@ -245,6 +246,9 @@ mod tests {
         app.chosen = Some(0);
         app.password = "secret".into();
         app.user = "private".into();
+        let path =
+            std::env::temp_dir().join(format!("de-connectivity-{}.json", std::process::id()));
+        app.activity = activity::Activity::from_path(Some(path.clone()));
         app.test_connectivity();
         app.test_connectivity();
         let req = rx.try_recv().unwrap();
@@ -264,6 +268,14 @@ mod tests {
         .unwrap();
         assert!(app.status.starts_with("2 de 3") && app.busy.is_empty());
         assert!(app.connectivity.lines.join(" ").contains("5 ms"));
+        let stored = std::fs::read_to_string(&path).unwrap();
+        let entries: Value = serde_json::from_str(&stored).unwrap();
+        assert_eq!(entries[0]["connection"]["rtsp"], json!([554, false]));
+        assert_eq!(entries[0]["attention"], true);
+        assert_eq!(entries[0]["mac"], "02-00-00-00-00-01");
+        assert!(!stored.contains("secret") && !stored.contains("private"));
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_file(path.with_extension("lock")).unwrap();
         app.chosen = None;
         assert!(app.finish_connectivity(&data).is_err());
         assert!(app.connectivity.lines.is_empty());

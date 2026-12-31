@@ -1,4 +1,6 @@
 use super::*;
+mod connection_log;
+use connection_log::Sample;
 use std::{
     collections::{HashMap, VecDeque},
     fs,
@@ -18,6 +20,8 @@ pub(super) fn now() -> String {
 
 #[derive(Clone, PartialEq, Deserialize, serde::Serialize)]
 struct Event {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    connection: Option<Sample>,
     #[serde(default)]
     serial: String,
     #[serde(default)]
@@ -226,8 +230,12 @@ impl Activity {
         serial: &str,
         attention: bool,
     ) {
+        self.record_event(op, target, result, mac, serial, attention, None);
+    }
+    fn record_event(&mut self,op:&str,target:String,result:&str,mac:&str,serial:&str,attention:bool,connection:Option<Sample>){
         if let Some(name) = action(op) {
             self.events.push_front(Event {
+                connection,
                 attention: Some(attention),
                 mac: favorites::normalized_mac(mac).unwrap_or_default(),
                 serial: serial.to_owned(),
@@ -624,7 +632,9 @@ impl App {
                 .result
                 .as_ref()
                 .is_ok_and(|data| data["file"].is_null());
-        let mac = if matches!(op.as_str(), "apply" | "verify_mac") {
+        let mac = if op == "connectivity" {
+            self.connectivity.request()["mac"].as_str().unwrap_or_default().to_owned()
+        } else if matches!(op.as_str(), "apply" | "verify_mac") {
             self.verification
                 .as_ref()
                 .and_then(|p| p["mac"].as_str())
@@ -642,7 +652,15 @@ impl App {
         let method = self.maintenance.restart_method();
         let unconfirmed = matches!(op.as_str(), "reboot" | "initialize")
             && reply.result.as_ref().is_err_and(|e| !e.before_send);
+        let sample = if op=="connectivity" {
+            let req=self.connectivity.request();
+            if let Some(d)=self.chosen.and_then(|i|self.devices.get(i)){
+                serial=d.detail("serial").trim().into();
+            }
+            reply.result.as_ref().ok().and_then(|v|Sample::capture(&req,v))
+        } else {None};
         let result = self.accept_reply(reply);
+        let sample=sample.filter(|_|result.is_ok());
         if op == "backup_library" {
             if result.is_err() {
                 self.backups.running = false;
@@ -653,7 +671,7 @@ impl App {
                 return Err(self.status.clone());
             }
         }
-        if serial.is_empty() {
+        if serial.is_empty() && op != "connectivity" {
             serial = self.inventory.known_serial(&key).to_owned();
         }
         let uncertain = op == "apply"
@@ -661,7 +679,7 @@ impl App {
                 .verification
                 .as_ref()
                 .is_some_and(|p| p["verifyOnly"] == true);
-        let attention = uncertain
+        let attention = sample.as_ref().is_some_and(Sample::attention) || uncertain
             || result.is_err()
             || (op == "scan" && self.error)
             || (op == "verify_mac" && self.verification.is_some());
@@ -703,7 +721,7 @@ impl App {
             self.activity.exporting_batch = false;
         }
         self.activity
-            .record_classified(&op, target, &outcome, &mac, &serial, attention);
+            .record_event(&op, target, &outcome, &mac, &serial, attention, sample);
         result
     }
     pub(super) fn save_inventory(&mut self, data: &Value) -> Result<(), String> {
@@ -853,7 +871,7 @@ impl App {
         let query = a.search.trim().to_lowercase();
         let mut shown = 0;
         card(ui, |ui| {
-            for e in &a.events {
+            for (index,e) in a.events.iter().enumerate() {
                 if (a.attention && !e.requires_attention())
                     || ![&e.when, &e.action, &e.target, &e.result, &e.mac, &e.serial]
                         .iter()
@@ -892,6 +910,7 @@ impl App {
                         }
                     }
                 });
+                a.connection_details(ui,index);
             }
             if shown == 0 {
                 caption(

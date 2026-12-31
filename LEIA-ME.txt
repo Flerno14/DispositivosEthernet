@@ -1,6 +1,11 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.25.0 • Windows
+Versão 6.26.0 • Windows
+
+Diagnóstico de rede > Histórico de conexão
+Após Testar conexão, consulte os últimos testes do equipamento no perfil atual. Em Histórico de operações, expanda Detalhes da conexão e use Copiar comparação. Os serviços sem resposta aparecem no filtro de atenção. Falha de ping sozinha não comprova indisponibilidade.
+Cada resultado é comparado ao teste detalhado anterior com o mesmo MAC e série compatível. A comparação informa mudanças de IP, interface, protocolo ou porta separadamente. Sem série disponível, a associação usa o MAC. A consulta do histórico não faz novos testes.
+Os registros anteriores à versão 6.26.0 conservam o resumo. Os detalhes fazem parte das 500 operações do perfil e são removidos junto com o histórico. O relatório inclui dados de rede e identidade. Compartilhe apenas com pessoas autorizadas.
 
 Descoberta e Configuração > Diagnóstico de rede
 Selecione um equipamento e expanda Diagnóstico de rede. Em telas estreitas, abra Ações do dispositivo na Descoberta. O diagnóstico compara os dados da busca com a interface selecionada. Alterações ainda em edição não entram na análise.
