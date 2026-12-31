@@ -74,7 +74,18 @@ class BackupPilot {
             Require(!Encoding.ASCII.GetString(protectedBytes).Contains("BIN-TEST"));
             protectedBytes[protectedBytes.Length-1]^=1;File.WriteAllBytes(file,protectedBytes);
             ExpectFailure(()=>CameraBackup.Verify(file,file,null));
-            File.Delete(file);Directory.Delete(root);
+
+            var serializer=new System.Web.Script.Serialization.JavaScriptSerializer();
+            Func<string,string> list=after=>serializer.Serialize(CameraBackup.ListCopies(root,after));
+            Require(list(null).Contains("\"receipt\":null"));
+            for(int i=0;i<24;i++)CameraBackup.Save(root,"TEST","SN1","A","V1",payload,"SDK");
+            var page=serializer.Deserialize<System.Collections.Generic.Dictionary<string,object>>(list(null));
+            string cursor=(string)page["next"];Require(!String.IsNullOrEmpty(cursor));
+            Require(list(null).Contains("SN1")&&!list(null).Contains("BIN-TEST"));
+            Require(list(cursor).Contains("\"next\":\"\""));
+            ExpectFailure(()=>CameraBackup.ListCopies(root,"../external.debackup"));
+            foreach(string entry in Directory.GetFiles(root))File.Delete(entry);
+            Directory.Delete(root);Require(list(null).Contains("\"rows\":[]"));
             Console.WriteLine("OK "+(IntPtr.Size*8)+" bits: ONVIF, 403, identity change, limits, DPAPI, corruption, upload guard.");
         }finally{server.Stop();}
     }

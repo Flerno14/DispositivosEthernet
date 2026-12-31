@@ -16,6 +16,7 @@ use device_list::{DeviceList, SortBy};
 mod encoder;
 mod health;
 mod maintenance;
+mod backup_library;
 mod navigation;
 mod profiles;
 mod plan;
@@ -187,6 +188,7 @@ struct App {
     scanned_range: Option<(u32, u32)>,
     list: DeviceList,
     maintenance: maintenance::Form,
+    backups: backup_library::Library,
     encoder: Option<encoder::Editor>,
     health: Option<health::Check>,
     restart_login: Option<(String, String)>,
@@ -274,6 +276,7 @@ impl App {
             scanned_range: None,
             list: Default::default(),
             maintenance: Default::default(),
+            backups: Default::default(),
             encoder: None,
             health: None,
             restart_login: None,
@@ -836,6 +839,7 @@ impl App {
         if op == "export_csv" {
             req = json!({"op":op,"report":self.activity.exporting_batch});
         }
+        if op=="backup_library"{req=json!({"op":op,"file":self.backups.next});}
         if op == "check_backup" {
             req = json!({"op":op});
             self.maintenance.receipt = Value::Null;
@@ -898,6 +902,7 @@ impl App {
             "restore" => "Enviando o backup de configuração…",
             "backup_review" => "Conferindo a identidade da câmera…",
             "camera_backup" => "Baixando e verificando a cópia protegida…",
+            "backup_library" => "Verificando backups locais…",
             "check_backup" => "Verificando arquivo local…",
             "firmware" => "Enviando firmware. Mantenha a câmera ligada…",
             "ports" => "Lendo interfaces do equipamento…",
@@ -1334,6 +1339,7 @@ impl App {
                     self.clear_ports();
                 }
             }
+            "backup_library"=>{self.status=self.backups.receive(data)?;}
             "check_backup" | "camera_backup" => {
                 if data["cancelled"] == true {
                     self.status = "Verificação cancelada.".into();

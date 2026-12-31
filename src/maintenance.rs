@@ -39,7 +39,7 @@ impl Form {
     pub(super) fn view(&self) -> (usize, bool, bool) {
         (self.action, self.picked, self.review)
     }
-    fn is_menu(&self, init: &str) -> bool {
+    pub(super) fn is_menu(&self, init: &str) -> bool {
         !self.picked && !self.review && self.action == 0 && (init != "new" || self.browse)
     }
     fn selected(action: usize) -> Self {
@@ -687,6 +687,7 @@ impl App {
         }
     }
     pub(super) fn maintenance_ui(&mut self, ui: &mut egui::Ui) {
+        if self.library_ui(ui) { return; }
         if ui.ctx().screen_rect().height() >= 550. {
             ui.heading("Manutenção");
         }

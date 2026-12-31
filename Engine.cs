@@ -71,6 +71,7 @@ public static class Engine {
         }
         if (r.op=="export_csv") return new {file=Maintenance.PickFile(true,r.report)};
         if(r.op=="compatibility")return CameraInit.Diagnostics();
+        if (r.op=="backup_library") return CameraBackup.Library(r.file);
         if (r.op=="check_backup") return CameraBackup.Inspect();
         if (r.op=="pick_file") return new {file=Maintenance.PickFile()};
         if (r.op=="panel") {

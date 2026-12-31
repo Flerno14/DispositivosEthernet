@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Xml.Linq;
 using System.Text;
@@ -186,6 +187,43 @@ internal static class CameraBackup {
                 return new {file=display,model,serial,hardware,firmware,created,sha256,size,method};
             }
         }finally{Array.Clear(raw,0,raw.Length);}
+    }
+
+    internal static object Library(string cursor){
+        try{return ListCopies(Folder,cursor);}
+        catch(Exception){throw new Exception("Não foi possível consultar a pasta local. Atualize a biblioteca e confira as permissões de leitura.");}
+    }
+    // The cursor is a file name for pagination only. Never accept a path from the UI.
+    internal static object ListCopies(string folder,string cursor){
+        var rows=new System.Collections.Generic.List<object>();
+        string next="";
+        if(Directory.Exists(folder)){
+            var dir=new DirectoryInfo(folder);
+            if((dir.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException();
+            var files=dir.EnumerateFiles("*.debackup",SearchOption.TopDirectoryOnly)
+                .Where(f=>String.Equals(f.Extension,".debackup",StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(f=>f.LastWriteTimeUtc).ThenBy(f=>f.Name,StringComparer.Ordinal).ToList();
+            int start=0;
+            if(!String.IsNullOrEmpty(cursor)){
+                start=files.FindIndex(f=>f.Name==cursor)+1;
+                if(start==0)throw new IOException();
+            }
+            long budget=64L*1024*1024;
+            for(int i=start;i<files.Count;i++){
+                var f=files[i];
+                if(rows.Count>=24 || budget<=0){next=files[i-1].Name;break;}
+                object receipt=null;
+                try{
+                    if((f.Attributes&FileAttributes.ReparsePoint)==0){
+                        budget-=Math.Min(f.Length,Limit+65536);
+                        receipt=Verify(f.FullName,f.FullName,null);
+                    }
+                }catch(IOException){}catch(InvalidDataException){}catch(CryptographicException){}
+                catch(UnauthorizedAccessException){}catch(ArgumentException){}catch(FormatException){}
+                rows.Add(new {name=f.Name,receipt});
+            }
+        }
+        return new {rows,next,folder};
     }
     internal static object Inspect(){
         string path=null;bool failed=false;
