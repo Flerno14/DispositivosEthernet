@@ -198,9 +198,14 @@ internal static class CameraBackup {
         var rows=new System.Collections.Generic.List<object>();
         string next="";
         int total=0;
-        if(Directory.Exists(folder)){
+        // Directory.Exists hides access errors. Only an absent folder on the first page is empty.
+        FileAttributes attributes;
+        try {attributes=File.GetAttributes(folder);}
+        catch(FileNotFoundException){if(!String.IsNullOrEmpty(cursor))throw;return new {rows,next,folder,total};}
+        catch(DirectoryNotFoundException){if(!String.IsNullOrEmpty(cursor))throw;return new {rows,next,folder,total};}
+        if((attributes&FileAttributes.Directory)==0||(attributes&FileAttributes.ReparsePoint)!=0)throw new IOException();
+        {
             var dir=new DirectoryInfo(folder);
-            if((dir.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException();
             var files=dir.EnumerateFiles("*.debackup",SearchOption.TopDirectoryOnly)
                 .Where(f=>String.Equals(f.Extension,".debackup",StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(f=>f.LastWriteTimeUtc).ThenBy(f=>f.Name,StringComparer.Ordinal).ToList();

@@ -7,6 +7,12 @@ $root=Join-Path ([IO.Path]::GetTempPath()) ("DE-Library-"+[guid]::NewGuid().ToSt
 $files=@()
 try {
     if($list.Invoke($null,@($root.PSObject.BaseObject,$null)).rows.Count){throw "Empty library"}
+    $rejected=$false
+    try{$null=$list.Invoke($null,@($root.PSObject.BaseObject,"gone.debackup"))}catch{$rejected=$true}
+    if(!$rejected){throw "Missing folder during paging"}
+    $rejected=$false
+    try{$null=$list.Invoke($null,@($PSCommandPath.PSObject.BaseObject,$null))}catch{$rejected=$true}
+    if(!$rejected){throw "File in place of a directory"}
     $data=[Text.Encoding]::UTF8.GetBytes('sample-content')
     foreach($i in 1..26){
         $method=@('SDK','ONVIF','CGI')[$i%3]

@@ -1,4 +1,5 @@
 use super::*;
+mod coverage;
 
 #[derive(Default)]
 pub(super) struct Library {
@@ -16,6 +17,7 @@ pub(super) struct Library {
     repeated: bool,
     group: Option<usize>,
     duplicates: Duplicates,
+    coverage: coverage::Coverage,
     reference: Option<usize>,
 }
 
@@ -290,6 +292,31 @@ impl App {
             return true;
         }
         caption(ui,"Cópias locais desta conta do Windows, por modificação mais recente. A verificação de integridade não comprova a restauração.");
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut lib.coverage.open, false, "Arquivos");
+            ui.selectable_value(&mut lib.coverage.open, true, "Cobertura da descoberta");
+        });
+        if lib.coverage.open {
+            if !lib.next.is_empty()
+                && ui
+                    .add_enabled(idle, egui::Button::new("Retomar consulta"))
+                    .clicked()
+            {
+                lib.running = true;
+                fetch = true;
+            }
+            let full = lib.next.is_empty() && !lib.folder.is_empty() && !lib.running;
+            let csv = lib
+                .coverage
+                .ui(ui, &self.devices, &lib.rows, full, idle && !fetch);
+            if fetch {
+                self.request("backup_library");
+            } else if let Some((text, n)) = csv {
+                lib.exporting = true;
+                self.export_catalog(text, n);
+            }
+            return true;
+        }
         let before = (lib.query.clone(), lib.issues, lib.repeated, lib.group);
         let serial = self
             .chosen
