@@ -6,8 +6,31 @@ pub(super) struct Coverage {
     pub open: bool,
     query: String,
     pending: bool,
+    differences: bool,
     limit: u64,
     page: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Firmware {
+    NoBackup,
+    Partial,
+    Missing,
+    Historical,
+    Same,
+    Different,
+}
+impl Firmware {
+    fn label(self) -> &'static str {
+        match self {
+            Self::NoBackup => "Sem cópia para comparar",
+            Self::Partial => "Comparação pendente",
+            Self::Missing => "Versão indisponível",
+            Self::Historical => "Somente histórico",
+            Self::Same => "Versões iguais",
+            Self::Different => "Versões diferentes",
+        }
+    }
 }
 
 struct Entry<'a> {
@@ -18,10 +41,48 @@ struct Entry<'a> {
     days: Option<u64>,
     limit: u64,
     attention: bool,
+    firmware: Firmware,
 }
 
 impl Entry<'_> {
+    fn compare_firmware(&self, full: bool) -> Firmware {
+        if !full {
+            return Firmware::Partial;
+        }
+        let Some(r) = self.latest else {
+            return Firmware::NoBackup;
+        };
+        let device = self.d.detail("firmware").trim();
+        let backup = field(r, "firmware").trim();
+        if device.is_empty()
+            || backup.is_empty()
+            || [device, backup].iter().any(|v| {
+                matches!(
+                    v.to_uppercase().as_str(),
+                    "N/A"
+                        | "NÃO INFORMADO"
+                        | "NAO INFORMADO"
+                        | "DESCONHECIDO"
+                        | "NÃO DISPONÍVEL"
+                        | "UNKNOWN"
+                        | "-"
+                        | "—"
+                )
+            })
+        {
+            return Firmware::Missing;
+        }
+        if self.d.detail("fw_state") != "Informado nesta leitura" {
+            return Firmware::Historical;
+        }
+        if device.eq_ignore_ascii_case(backup) {
+            Firmware::Same
+        } else {
+            Firmware::Different
+        }
+    }
     fn assess(&mut self, now: u64, limit: u64, full: bool) {
+        self.firmware = self.compare_firmware(full);
         self.limit = limit;
         let Some(r) = self.latest else {
             return;
@@ -45,7 +106,7 @@ impl Entry<'_> {
                 "Prazo a confirmar"
             };
         } else {
-            self.attention = false;
+            self.attention = self.firmware == Firmware::Different;
             self.status = if limit == 0 {
                 "Com cópia verificada"
             } else {
@@ -99,6 +160,7 @@ fn collect<'a>(devices: &'a [Device], rows: &'a [Value], full: bool) -> Vec<Entr
                 days: None,
                 limit: 0,
                 attention: true,
+                firmware: Firmware::NoBackup,
             };
             item.status = if d.blocked() {
                 "Identidade em conflito"
@@ -126,7 +188,7 @@ fn collect<'a>(devices: &'a [Device], rows: &'a [Value], full: bool) -> Vec<Entr
 }
 
 fn report(rows: &[Entry<'_>], full: bool) -> String {
-    let mut csv=String::from("\u{feff}Consulta;IP;MAC;Modelo;Série;Apelido;Cliente;Situação;Cópias verificadas;Última criação UTC;Método;Firmware da cópia;Dias completos;Prazo em dias\r\n");
+    let mut csv=String::from("\u{feff}Consulta;IP;MAC;Modelo;Série;Apelido;Cliente;Situação;Cópias verificadas;Última criação UTC;Método;Firmware da cópia;Dias completos;Prazo em dias;Firmware do equipamento;Estado da leitura;Origem da leitura;Data da leitura;Comparação de firmware\r\n");
     for row in rows {
         let d = row.d;
         let field_or_blank = |name| row.latest.map(|r| field(r, name)).unwrap_or("");
@@ -150,6 +212,11 @@ fn report(rows: &[Entry<'_>], full: bool) -> String {
             } else {
                 row.limit.to_string()
             },
+            d.detail("firmware"),
+            d.detail("fw_state"),
+            d.detail("fw_source"),
+            d.detail("fw_time"),
+            row.firmware.label(),
         ];
         csv.push_str(&fields.map(activity::csv_value).join(";"));
         csv.push_str("\r\n");
@@ -164,6 +231,7 @@ impl Coverage {
             .filter(|item| {
                 let d = item.d;
                 (!self.pending || item.attention)
+                    && (!self.differences || item.firmware == Firmware::Different)
                     && (q.is_empty()
                         || [
                             d.ip.as_str(),
@@ -215,7 +283,14 @@ impl Coverage {
             if ui.checkbox(&mut self.pending, "Só pendências").changed() {
                 self.page = 0;
             }
+            if ui
+                .checkbox(&mut self.differences, "Só firmware divergente")
+                .changed()
+            {
+                self.page = 0;
+            }
             if ui.button("Limpar filtros").clicked() {
+                self.differences = false;
                 self.query.clear();
                 self.pending = false;
                 self.limit = 0;
@@ -244,6 +319,15 @@ impl Coverage {
         }
         let pending = all.iter().filter(|item| item.attention).count();
         caption(ui,&format!("Pendências na busca · {pending} de {}. A idade usa dias completos desde a criação em UTC.",all.len()));
+        let compared = all
+            .iter()
+            .filter(|item| matches!(item.firmware, Firmware::Same | Firmware::Different))
+            .count();
+        let differences = all
+            .iter()
+            .filter(|item| item.firmware == Firmware::Different)
+            .count();
+        caption(ui,&format!("Firmware · {compared} comparados · {differences} divergentes. Versões diferentes não comprovam incompatibilidade."));
         let list = self.filtered(all);
         if list.is_empty() {
             caption(ui, "Nenhum equipamento corresponde aos filtros.");
@@ -299,6 +383,24 @@ impl Coverage {
                 }
             });
             if let Some(r) = item.latest {
+                ui.horizontal_wrapped(|ui| {
+                    if item.firmware == Firmware::Different {
+                        ui.colored_label(NEW_DEVICE, item.firmware.label());
+                    } else {
+                        ui.label(item.firmware.label());
+                    }
+                    if !d.detail("firmware").is_empty() {
+                        let source = if d.detail("fw_state") == "Informado nesta leitura" {
+                            "Leitura"
+                        } else {
+                            "Última conhecida"
+                        };
+                        ui.label(format!("{source} · {}", d.detail("firmware")));
+                    }
+                    if !field(r, "firmware").is_empty() {
+                        ui.label(format!("Cópia · {}", field(r, "firmware")));
+                    }
+                });
                 if let Some(days) = item.days {
                     caption(
                         ui,
@@ -431,7 +533,7 @@ mod tests {
         assert_eq!(item.status, "Prazo a confirmar");
         item.assess(100 + 7 * 86400, 7, true);
         assert_eq!(item.status, "Prazo atingido");
-        assert!(report(&all, true).contains(";\"7\";\"7\"\r\n"));
+        assert!(report(&all, true).contains(";\"7\";\"7\";"));
         all[0].assess(100 + 90 * 86400, 0, true);
         assert!(!all[0].attention);
     }
@@ -452,5 +554,40 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(state.filtered(all).len(), 1);
+    }
+    #[test]
+    fn only_current_complete_readings_are_compared() {
+        let mut d = device("a");
+        d.info.insert("firmware".into(), "V2".into());
+        d.info
+            .insert("fw_state".into(), "Última versão conhecida".into());
+        let mut rows = [row("a", "")];
+        rows[0]["receipt"]["firmware"] = json!("V1");
+        rows[0]["receipt"]["createdUnix"] = json!(1);
+        let mut devices = [d];
+        let evaluate = |ds: &[Device], rs: &[Value], full: bool| {
+            collect(ds, rs, full)[0].compare_firmware(full)
+        };
+        assert_eq!(evaluate(&devices, &rows, true), Firmware::Historical);
+        devices[0]
+            .info
+            .insert("fw_state".into(), "Informado nesta leitura".into());
+        assert_eq!(evaluate(&devices, &rows, false), Firmware::Partial);
+        assert_eq!(evaluate(&devices, &rows, true), Firmware::Different);
+        let mut entries = collect(&devices, &rows, true);
+        entries[0].assess(2, 0, true);
+        assert!(entries[0].attention);
+        let filter = Coverage {
+            differences: true,
+            ..Default::default()
+        };
+        let csv = report(&filter.filtered(entries), true);
+        assert!(csv.contains("Versões diferentes") && csv.contains("V1") && csv.contains("V2"));
+        rows[0]["receipt"]["firmware"] = json!(" v2 ");
+        assert_eq!(evaluate(&devices, &rows, true), Firmware::Same);
+        rows[0]["receipt"]["firmware"] = json!("Não informado");
+        assert_eq!(evaluate(&devices, &rows, true), Firmware::Missing);
+        devices[0].info.insert("conflict".into(), "true".into());
+        assert_eq!(evaluate(&devices, &rows, true), Firmware::NoBackup);
     }
 }
