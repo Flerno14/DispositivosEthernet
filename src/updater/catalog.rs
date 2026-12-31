@@ -90,7 +90,7 @@ fn asset<'a>(r: &'a Release, name: &str) -> Result<&'a Asset> {
 fn url(v: &str, name: &str) -> String {
     format!("https://github.com/{REPO}/releases/download/R-{v}/{name}")
 }
-fn verify(bytes: &[u8], key: &str, r: &Release, v: &str, arch: &str) -> Result<Offer> {
+fn signed_manifest(bytes: &[u8], key: &str) -> Result<Manifest> {
     let envelope: Envelope = serde_json::from_slice(bytes).map_err(|_| BAD)?;
     let pk = VerifyingKey::from_bytes(&hex(key)?).map_err(|_| BAD)?;
     pk.verify_strict(
@@ -100,10 +100,39 @@ fn verify(bytes: &[u8], key: &str, r: &Release, v: &str, arch: &str) -> Result<O
     .map_err(|_| "Assinatura Ed25519 inválida. O arquivo não será instalado.")?;
     let m: Manifest = serde_json::from_str(&envelope.signed).map_err(|_| BAD)?;
     if m.schema != "Flerno14/DispositivosEthernet/update/v1"
-        || m.version != v
         || m.files.len() != 2
         || m.notes.len() > 16000
     {
+        return Err(BAD.into());
+    }
+    version(&m.version)?;
+    for arch in ["x64", "x86"] {
+        let file = m.files.iter().find(|f| f.arch == arch).ok_or(BAD)?;
+        hex::<32>(&file.sha256)?;
+        if file.size == 0 || file.size > 512 * 1024 * 1024 {
+            return Err(BAD.into());
+        }
+    }
+    Ok(m)
+}
+pub(super) fn archives() -> Result<Vec<Offer>> {
+    include_str!("archives.jsonl")
+        .lines()
+        .map(|line| {
+            let m = signed_manifest(line.as_bytes(), KEY.trim())?;
+            let file = m.files.into_iter().find(|f| f.arch == ARCH).ok_or(BAD)?;
+            Ok(Offer {
+                version: m.version,
+                notes: m.notes,
+                file,
+                url: String::new(),
+            })
+        })
+        .collect()
+}
+fn verify(bytes: &[u8], key: &str, r: &Release, v: &str, arch: &str) -> Result<Offer> {
+    let m = signed_manifest(bytes, key)?;
+    if m.version != v {
         return Err(BAD.into());
     }
     let mut result = None;

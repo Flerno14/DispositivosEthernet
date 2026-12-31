@@ -18,6 +18,8 @@ struct Installation {
     from: String,
     to: String,
     confirmed: bool,
+    #[serde(default)]
+    restoration: bool,
 }
 
 impl Journal {
@@ -29,6 +31,7 @@ impl Journal {
                 from: CURRENT.to_owned(),
                 to,
                 confirmed,
+                restoration: false,
             },
         );
         self.installs.truncate(30);
@@ -117,7 +120,12 @@ impl Updates {
         });
     }
     pub(super) fn installed(&mut self, confirmed: bool) {
-        if let Some(o) = &self.offer {
+        if let Some(v) = self.versions.restoring.clone() {
+            self.log_update(|j| {
+                j.record(v, confirmed);
+                j.installs[0].restoration = true;
+            });
+        } else if let Some(o) = &self.offer {
             let version = o.version.clone();
             self.log_update(|j| j.record(version, confirmed));
         }
@@ -190,6 +198,7 @@ impl Updates {
             for item in &self.journal.installs{
                 ui.separator();
                 ui.horizontal_wrapped(|ui|{
+                    if item.restoration {ui.label("Restauração");}
                     ui.strong(format!("{} → {}",item.from,item.to));
                     if item.confirmed{ui.colored_label(crate::DARK_GREEN,"Confirmada");}
                     else{ui.colored_label(egui::Color32::DARK_RED,"Falha na instalação");}
@@ -249,7 +258,9 @@ mod tests {
         assert_eq!(j.installs[29].to, "7.0.6");
         assert!(!j.installs[0].confirmed && j.installs[1].confirmed);
         assert!(catalog::release_url("1.2.3/other").is_none());
-        assert!(catalog::release_url(CURRENT).unwrap().ends_with(&format!("/R-{CURRENT}")));
+        assert!(catalog::release_url(CURRENT)
+            .unwrap()
+            .ends_with(&format!("/R-{CURRENT}")));
     }
 
     #[test]
@@ -265,11 +276,17 @@ mod tests {
     fn journal_round_trip_and_failed_lookup_keep_last_known_release() {
         let root = std::env::temp_dir().join(format!("de-center-{}-{}", std::process::id(), now()));
         let path = root.join("prefs.json");
-        let mut u = Updates {path: Some(path.clone()), ..Default::default()};
+        let mut u = Updates {
+            path: Some(path.clone()),
+            ..Default::default()
+        };
         u.checked(Some(CURRENT));
         u.log_update(|j| j.record("7.0.0".into(), true));
         u.checked(None);
-        let mut second = Updates {path: Some(path), ..Default::default()};
+        let mut second = Updates {
+            path: Some(path),
+            ..Default::default()
+        };
         second.refresh_journal();
         assert_eq!(second.journal.latest, CURRENT);
         assert!(second.journal.failed);
@@ -284,10 +301,16 @@ mod tests {
     #[test]
     fn center_is_readable_without_network() {
         let ctx = egui::Context::default();
-        let u = Updates { journal: example(), ..Default::default() };
+        let u = Updates {
+            journal: example(),
+            ..Default::default()
+        };
         for w in [320., 410., 780., 1200.] {
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 650.))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(w, 650.),
+                )),
                 ..Default::default()
             };
             let out = ctx.run(input, |ctx| {
@@ -296,9 +319,18 @@ mod tests {
                     u.history(ui);
                 });
             });
-            for label in ["Central de atualizações", "Ver no GitHub", "Histórico de instalações (0)"] {
-                assert!(out.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Text(t)
-                    if t.galley.text()==label && t.pos.x+t.galley.size().x<=w)), "{label} at {w}");
+            for label in [
+                "Central de atualizações",
+                "Ver no GitHub",
+                "Histórico de instalações (0)",
+            ] {
+                assert!(
+                    out.shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape,egui::Shape::Text(t)
+                    if t.galley.text()==label && t.pos.x+t.galley.size().x<=w)),
+                    "{label} at {w}"
+                );
             }
         }
     }

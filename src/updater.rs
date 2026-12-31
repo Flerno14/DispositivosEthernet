@@ -3,6 +3,7 @@ mod catalog;
 mod center;
 mod http;
 mod install;
+mod versions;
 use super::{caption, egui, primary, storage, App, Page};
 use catalog::{Offer, CURRENT};
 use install::{Download, Progress};
@@ -24,6 +25,7 @@ struct Prefs {
     check: bool,
     auto: bool,
     later: u64,
+    keep: u8,
 }
 impl Default for Prefs {
     fn default() -> Self {
@@ -31,6 +33,7 @@ impl Default for Prefs {
             check: true,
             auto: false,
             later: 0,
+            keep: 0,
         }
     }
 }
@@ -38,11 +41,13 @@ enum Outcome {
     Found(String, Option<Offer>),
     Ready(Download),
     Started,
+    Scanned(Result<install::backups::Listing>),
 }
 #[derive(Default)]
 pub(super) struct Updates {
     path: Option<PathBuf>,
     prefs: Prefs,
+    versions: versions::Versions,
     journal: center::Journal,
     journal_error: bool,
     pub(super) open: bool,
@@ -170,6 +175,7 @@ impl Updates {
             .on_hover_text("Verificar atualizações e preferências")
             .clicked()
         {
+            self.versions.open = false;
             self.refresh_journal();
             self.open = true;
             self.prompt = false;
@@ -206,6 +212,7 @@ impl Updates {
                     return;
                 }
                 match r {
+                    Ok(Outcome::Scanned(result)) => self.finish_scan(result),
                     Ok(Outcome::Found(version, o)) => {
                         self.offer = o;
                         self.checked(Some(&version));
@@ -230,6 +237,9 @@ impl Updates {
                     Err(e) => {
                         if applying {
                             self.installed(false);
+                            if self.versions.restoring.take().is_some() {
+                                self.versions.status = e.clone();
+                            }
                         } else if checking {
                             self.checked(None);
                         }
@@ -239,6 +249,17 @@ impl Updates {
                     }
                 }
             }
+        }
+        if idle
+            && self.path.is_some()
+            && !self.versions.scanned
+            && (1..=10).contains(&self.prefs.keep)
+            && self.job.is_none()
+            && !self.open
+            && self.ready.is_none()
+            && !self.prompt
+        {
+            self.scan_versions(ctx, self.prefs.keep);
         }
         if self.path.is_some()
             && self.prefs.check
@@ -306,6 +327,7 @@ impl Updates {
         egui::Modal::new(egui::Id::new("updates")).show(ctx,|ui|{
  ui.set_width((ctx.screen_rect().width()-64.).clamp(260.,510.));
  egui::ScrollArea::vertical().max_height((ctx.screen_rect().height()-70.).max(180.)).show(ui,|ui|{
+ if self.versions.open{self.versions_ui(ui,idle);return;}
  self.heading(ui);
  if let Some(o)=&self.offer{
  if self.progress.is_some()||self.ready.is_some()||self.applying{
@@ -335,6 +357,10 @@ impl Updates {
  let label=if self.progress.is_some(){"Cancelar download"}else if self.offer.is_some(){"Lembrar amanhã"}else{"Fechar"};
  if ui.button(label).clicked()||ctx.input(|i|i.key_pressed(egui::Key::Escape)){self.later()}
  });
+ if self.job.is_none() && self.ready.is_none() && ui.button("Versões anteriores").clicked(){
+    self.versions.open=true;
+    self.scan_versions(ctx,0);
+ }
  self.history(ui);
  });
  });

@@ -1,3 +1,4 @@
+pub(super) mod backups;
 use super::{
     catalog::{Binary, Offer, ARCH, CURRENT},
     http, Result,
@@ -209,7 +210,14 @@ pub(super) fn stamp() -> Option<(u64, u64, u64)> {
 }
 pub(super) fn apply(d: Download, original: Option<(u64, u64, u64)>) -> Result<()> {
     let exe = std::env::current_exe().map_err(disk)?;
-    let _lock = OpenOptions::new()
+    let _lock = lock(&exe)?;
+    if original.is_none() || original != stamp() {
+        return Err("Executável alterado desde a abertura. Reinicie o aplicativo.".into());
+    }
+    swap(&exe, d, launch)
+}
+fn lock(exe: &Path) -> Result<File> {
+    OpenOptions::new()
         .create_new(true)
         .write(true)
         .share_mode(0)
@@ -217,11 +225,8 @@ pub(super) fn apply(d: Download, original: Option<(u64, u64, u64)>) -> Result<()
         .open(exe.with_extension("atualizando.lock"))
         .map_err(|_| {
             "Não foi possível reservar a pasta. Verifique se há outra atualização aberta."
-        })?;
-    if original.is_none() || original != stamp() {
-        return Err("Executável alterado desde a abertura. Reinicie o aplicativo.".into());
-    }
-    swap(&exe, d, launch)
+                .to_owned()
+        })
 }
 #[cfg(test)]
 mod tests;
