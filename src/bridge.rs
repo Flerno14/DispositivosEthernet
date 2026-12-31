@@ -143,7 +143,7 @@ struct Engine {
 }
 fn deadline(op: &str) -> Duration {
     Duration::from_secs(match op {
-        "return_status" => 22,
+        "connectivity" | "return_status" => 22,
         "links" => 20,
         "scan" => 300,
         "camera_backup" => 120,

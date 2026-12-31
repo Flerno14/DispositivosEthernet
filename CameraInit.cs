@@ -191,6 +191,23 @@ internal static partial class CameraInit {
             }
         }catch(Exception){return false;}
     }
+    // Single manual check. No login, SDK session or network changes.
+    internal static object Connectivity(Request r,Cable link,Uri endpoint){
+        long? pingMs=null;
+        bool? ping=null;
+        try{
+            using(var p=new System.Net.NetworkInformation.Ping()){
+                var reply=p.Send(IPAddress.Parse(r.previous),700);
+                ping=reply.Status==System.Net.NetworkInformation.IPStatus.Success;
+                if(ping==true)pingMs=reply.RoundtripTime;
+            }
+        }catch(System.Net.NetworkInformation.PingException){}
+        var web=MacVerification.PanelResponds(link,new Uri(endpoint.GetLeftPart(UriPartial.Authority)+"/"));
+        bool? rtsp=null,service=null;
+        if(r.rtspPort>0)rtsp=Probe(r,r.rtspPort,true);
+        if(r.restartPort>0)service=Probe(r,r.restartPort,false);
+        return new {ip=r.previous,local=r.local,ping,pingMs,web,rtsp,service};
+    }
     internal static object ReturnStatus(Request r,Cable link,Uri endpoint) {
         bool online=MacVerification.PanelResponds(link,new Uri(endpoint.GetLeftPart(UriPartial.Authority)+"/"));
         bool rtsp=Probe(r,r.rtspPort,true);

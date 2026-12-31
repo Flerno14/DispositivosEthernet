@@ -1,10 +1,12 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.24.0 • Windows
+Versão 6.25.0 • Windows
 
 Descoberta e Configuração > Diagnóstico de rede
 Selecione um equipamento e expanda Diagnóstico de rede. Em telas estreitas, abra Ações do dispositivo na Descoberta. O diagnóstico compara os dados da busca com a interface selecionada. Alterações ainda em edição não entram na análise.
-As máscaras do PC e do equipamento são avaliadas separadamente. Se apenas um deles considerar o outro local, confira as máscaras e o caminho de retorno. Estar fora da sub-rede pode ser intencional. A análise não testa rotas, portas ou firewall.
+As máscaras do PC e do equipamento são avaliadas separadamente. Se apenas um deles considerar o outro local, confira as máscaras e o caminho de retorno. Estar fora da sub-rede pode ser intencional. A comparação local não testa rotas ou portas.
+Use Testar conexão para consultar somente o equipamento selecionado, sem senha, mudança de configuração ou reinício. Requer IP, painel web e MAC válidos, sem conflito nem identificação exclusiva por cache ou ping. O teste usa ping pela rota do Windows, consulta o painel web e tenta a conexão TCP à porta de serviço informada. Em equipamentos com vídeo, consulta RTSP na porta informada ou na padrão 554. As consultas TCP usam a interface selecionada. Falhas de resposta podem indicar rota, certificado, serviço ou política de rede. Responder não comprova identidade, login, vídeo ou gravação.
+O perfil e a regra de descoberta UDP do Firewall do Windows aparecem separadamente, quando disponíveis. O teste não altera permissões. Repita após qualquer mudança. O histórico registra o resumo e Copiar diagnóstico inclui o último resultado da seleção.
 Resultados de cache, conflitos e dados ausentes são sinalizados. Atualize a busca após mudanças. Copiar diagnóstico inclui dados da rede e do equipamento, sem credenciais. Compartilhe apenas com pessoas autorizadas.
 
 Manutenção > Biblioteca de backups

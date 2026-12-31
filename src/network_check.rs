@@ -174,9 +174,10 @@ impl Report {
         lines.join("\r\n")
     }
 }
-const LIMIT:&str="Análise dos dados da busca, sem testar conectividade, rotas ou firewall. Alterações em edição não entram na comparação.";
+const LIMIT:&str="A comparação usa dados da busca. O teste de serviços é opcional. Alterações em edição não entram na comparação.";
 impl App {
-    pub(super) fn network_check_ui(&self, ui: &mut egui::Ui, d: &Device, place: &str) {
+    pub(super) fn network_check_ui(&self, ui: &mut egui::Ui, d: &Device, place: &str) -> bool {
+        let mut start = false;
         egui::CollapsingHeader::new("Diagnóstico de rede")
             .id_salt((place, &d.ip, &d.mac))
             .show(ui, |ui| {
@@ -186,6 +187,9 @@ impl App {
                     &self.activity.refreshed,
                     self.activity.partial_scan,
                 );
+                let (clicked, extra) = self.connectivity_ui(ui, d);
+                start = clicked;
+                ui.separator();
                 let color = if !r.alerts.is_empty() {
                     Color32::DARK_RED
                 } else if r.notes.is_empty() {
@@ -210,9 +214,10 @@ impl App {
                     .on_hover_text("Inclui IP, MAC e dados da rede.")
                     .clicked()
                 {
-                    ui.ctx().copy_text(r.text());
+                    ui.ctx().copy_text(format!("{}\r\n{}", r.text(), extra));
                 }
             });
+        start
     }
 }
 

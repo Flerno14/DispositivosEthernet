@@ -92,6 +92,7 @@ fn action(op: &str) -> Option<&'static str> {
         "encoder_apply" => "Configuração de vídeo",
         "video" => "Visualização de vídeo",
         "availability" => "Disponibilidade na rede",
+        "connectivity" => "Teste de conectividade",
         "scan" => "Busca de dispositivos",
         "details" => "Consulta da ficha",
         "reconcile" => "Conferência de série",
@@ -398,6 +399,7 @@ fn csv(devices: &[Device], rows: &[usize], when: &str) -> String {
 
 impl App {
     pub(super) fn begin_scan(&mut self) {
+        self.connectivity = Default::default();
         let link = self.connection();
         self.activity.scope = Some((link.id, link.ip, self.current_range(), self.extras()));
     }
@@ -676,7 +678,7 @@ impl App {
                     if self.error { "Parcial" } else { "Concluída" },
                     self.devices.len()
                 ),
-                "backup_library" => self.status.clone(),
+                "backup_library" | "connectivity" => self.status.clone(),
                 "apply" => "Enviada · conferir rede".into(),
                 "verify_mac" if self.verification.is_some() => "Pendente".into(),
                 "verify_mac" => "Confirmada".into(),

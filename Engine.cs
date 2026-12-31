@@ -112,6 +112,11 @@ public static class Engine {
         var endpoint=Endpoint(r);
         if(r.op=="verify_mac")return MacVerification.Check(r,link,endpoint);
         r.CheckTarget(endpoint.Host);
+        if(r.op=="connectivity"){
+            if(endpoint.Host!=r.previous || endpoint.Host==r.local || !String.IsNullOrEmpty(r.user) || !String.IsNullOrEmpty(r.password))
+                throw new Exception("Confira a seleção do equipamento.");
+            return CameraInit.Connectivity(r,link,endpoint);
+        }
         if(r.op=="return_status"){
             if(endpoint.Host!=r.previous)throw new Exception("Endereço divergente na conferência de retorno.");
             return CameraInit.ReturnStatus(r,link,endpoint);

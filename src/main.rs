@@ -17,6 +17,7 @@ mod encoder;
 mod health;
 mod maintenance;
 mod network_check;
+mod connectivity;
 mod backup_library;
 mod navigation;
 mod profiles;
@@ -190,6 +191,7 @@ struct App {
     list: DeviceList,
     maintenance: maintenance::Form,
     backups: backup_library::Library,
+    connectivity: connectivity::State,
     encoder: Option<encoder::Editor>,
     health: Option<health::Check>,
     restart_login: Option<(String, String)>,
@@ -278,6 +280,7 @@ impl App {
             list: Default::default(),
             maintenance: Default::default(),
             backups: Default::default(),
+            connectivity: Default::default(),
             encoder: None,
             health: None,
             restart_login: None,
@@ -337,6 +340,7 @@ impl App {
         self.confirm = false;
     }
     fn clear_link(&mut self) {
+        self.connectivity=Default::default();
         self.set_protocol(DEFAULT_WEB);
         self.batch = Default::default();
         self.preview = None;
@@ -361,6 +365,7 @@ impl App {
         self.scanned = false;
     }
     fn select_device(&mut self, i: usize) {
+        self.connectivity=Default::default();
         self.review_login = Default::default();
         self.vault.reset();
         self.maintenance = Default::default();
@@ -840,6 +845,10 @@ impl App {
         if op == "export_csv" {
             req = json!({"op":op,"report":self.activity.exporting_batch});
         }
+        if op == "connectivity" {
+            req = self.connectivity.request();
+            if req.is_null() { return; }
+        }
         if op == "backup_library" {
             req = json!({"op": op, "file": self.backups.next});
         }
@@ -906,6 +915,7 @@ impl App {
             "restore" => "Enviando o backup de configuração…",
             "backup_review" => "Conferindo a identidade da câmera…",
             "camera_backup" => "Baixando e verificando a cópia protegida…",
+            "connectivity" => "Testando conectividade sem autenticação…",
             "backup_library" => "Verificando backups locais…",
             "check_backup" => "Verificando arquivo local…",
             "firmware" => "Enviando firmware. Mantenha a câmera ligada…",
@@ -1343,6 +1353,7 @@ impl App {
                     self.clear_ports();
                 }
             }
+            "connectivity" => self.finish_connectivity(&data)?,
             "backup_library" => self.status = self.backups.receive(data)?,
             "check_backup" | "camera_backup" => {
                 if data["cancelled"] == true {
@@ -1832,7 +1843,7 @@ impl App {
     }
     fn config_ui(&mut self, ui: &mut egui::Ui) {
         if let Some(d) = self.chosen.and_then(|i| self.devices.get(i)) {
-            self.network_check_ui(ui, d, "configuration");
+            if self.network_check_ui(ui, d, "configuration") {self.test_connectivity();return;}
         }
         if let Some((plan, actual)) = &self.review.network {
             card(ui, |ui| {

@@ -254,6 +254,14 @@ pub(super) struct Panel {
 }
 impl Panel {
     pub(super) fn changing(&self) -> bool { self.writing || self.confirm.is_some() }
+    pub(super) fn discovery_status(&self,link:&Link,remote:&str)->String{
+        if !self.enabled || self.key!=format!("{}|{}|{}",link.id,link.ip,link.up) {return "Firewall local · sem consulta".into();}
+        if self.dirty || self.job.is_some(){return "Firewall local · consultando…".into();}
+        let Some(r)=&self.report else{return "Firewall local · consulta indisponível".into()};
+        let rule=r.rules.iter().find(|x|x.current && x.local==link.ip && x.remote==remote && x.profile==r.profile);
+        let info=if !r.enabled{"desativado"}else if r.blocked{"restrição de entrada"}else if !r.allowed{"regras locais restritas"}else if rule.is_some_and(|x|x.active){"regra de descoberta ativa"}else if rule.is_some(){"regra de descoberta inativa"}else{"sem regra específica do aplicativo"};
+        format!("Firewall · {} · {info}",profile(&r.profile))
+    }
     pub fn refresh(&mut self) {
         self.dirty = true;
     }
