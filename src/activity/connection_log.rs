@@ -1,4 +1,5 @@
 use super::*;
+pub(super) mod report;
 
 #[derive(Clone, PartialEq, Deserialize, serde::Serialize)]
 pub(super) struct Sample {

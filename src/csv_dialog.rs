@@ -9,32 +9,40 @@ pub(super) fn choose(frame: &eframe::Frame, report: bool) -> Result<Option<Strin
 }
 
 fn save(owner: HWND, report: bool) -> Result<Option<String>, String> {
-    dialog_file(owner, report, false, false)
+    dialog_file(owner, if report { Kind::Batch } else { Kind::Inventory })
 }
 pub(super) fn import(frame: &eframe::Frame) -> Result<Option<String>, String> {
     let Ok(RawWindowHandle::Win32(handle)) = frame.window_handle().map(|w| w.as_raw()) else {
         return Err("Janela indisponível.".into());
     };
-    dialog_file(handle.hwnd.get() as HWND, false, true, false)
+    dialog_file(handle.hwnd.get() as HWND, Kind::Import)
 }
 pub(super) fn backups(frame: &eframe::Frame) -> Result<Option<String>, String> {
     let Ok(RawWindowHandle::Win32(handle)) = frame.window_handle().map(|w| w.as_raw()) else {
         return Err("Janela indisponível.".into());
     };
-    dialog_file(handle.hwnd.get() as HWND, false, false, true)
+    dialog_file(handle.hwnd.get() as HWND, Kind::Backups)
 }
-fn dialog_file(
-    owner: HWND,
-    report: bool,
-    open: bool,
-    backups: bool,
-) -> Result<Option<String>, String> {
-    let (prefix, title) = if backups {
-        ("Backups", "Exportar relatório de backups")
-    } else if report {
-        ("Relatorio-lote", "Exportar relatório do lote")
-    } else {
-        ("Inventario", "Exportar inventário")
+pub(super) fn connections(frame: &eframe::Frame) -> Result<Option<String>, String> {
+    let Ok(RawWindowHandle::Win32(handle)) = frame.window_handle().map(|w| w.as_raw()) else {
+        return Err("Janela indisponível.".into());
+    };
+    dialog_file(handle.hwnd.get() as HWND, Kind::Connections)
+}
+enum Kind {
+    Import,
+    Inventory,
+    Batch,
+    Backups,
+    Connections,
+}
+fn dialog_file(owner: HWND, kind: Kind) -> Result<Option<String>, String> {
+    let open = matches!(kind, Kind::Import);
+    let (prefix, title) = match kind {
+        Kind::Connections => ("Conectividade", "Exportar relatório de conectividade"),
+        Kind::Backups => ("Backups", "Exportar relatório de backups"),
+        Kind::Batch => ("Relatorio-lote", "Exportar relatório do lote"),
+        Kind::Inventory | Kind::Import => ("Inventario", "Exportar inventário"),
     };
     let stamp = super::activity::now()
         .replace(' ', "-")

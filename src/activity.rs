@@ -77,6 +77,9 @@ pub(super) struct Activity {
     export: Option<(String, usize)>,
     pub(super) last_batch: Option<(String, usize)>,
     pub(super) exporting_batch: bool,
+    pub(super) exporting_connections: bool,
+    pub(super) connections_tab: bool,
+    connections: connection_log::report::Filters,
     scope: Option<(String, String, Option<(u32, u32)>, range_plan::Extras)>,
 }
 
@@ -717,6 +720,7 @@ impl App {
         };
         if op == "export_csv" {
             self.backups.exporting = false;
+            self.activity.exporting_connections = false;
             self.activity.export = None;
             self.activity.exporting_batch = false;
         }
@@ -817,6 +821,18 @@ impl App {
     pub(super) fn history_ui(&mut self, ui: &mut egui::Ui) {
         heading(ui, "Histórico de operações");
         caption(ui, &format!("Perfil de busca · {}", self.profiles.label()));
+        ui.horizontal_wrapped(|ui|{
+            ui.selectable_value(&mut self.activity.connections_tab,false,"Operações");
+            ui.selectable_value(&mut self.activity.connections_tab,true,"Conectividade");
+        });
+        if self.activity.connections_tab {
+            self.activity.clear=false;
+            if let Some((csv,n))=self.activity.connection_report(ui) {
+                self.activity.exporting_connections=true;
+                self.export_catalog(csv,n);
+            }
+            return;
+        }
         self.reports_ui(ui);
         ui.separator();
         let a = &mut self.activity;

@@ -907,6 +907,7 @@ impl App {
             "ntp_review" => "Consultando o servidor e a configuração NTP…",
             "ntp_apply" => "Gravando e relendo a configuração NTP…",
             "vendor_wizard" => "Abrindo o IP Utility Next…",
+            "export_csv" if self.activity.exporting_connections => "Escolha onde salvar o relatório de conectividade…",
             "export_csv" if self.backups.exporting => "Escolha onde salvar o relatório de backups…",
             "export_csv" => "Escolha onde salvar o inventário…",
             "compatibility" => "Verificando componentes locais…",
@@ -2536,7 +2537,13 @@ impl eframe::App for App {
         self.firewall.tick(ctx, self.connection());
         // Open on the UI thread, after the click and before rendering the next frame.
         if self.busy == "export_csv" {
-            let result = if self.backups.exporting { csv_dialog::backups(frame) } else { csv_dialog::choose(frame, self.activity.exporting_batch) }
+            let result = if self.activity.exporting_connections {
+                csv_dialog::connections(frame)
+            } else if self.backups.exporting {
+                csv_dialog::backups(frame)
+            } else {
+                csv_dialog::choose(frame, self.activity.exporting_batch)
+            }
                 .map(|file| json!({"file":file}))
                 .map_err(bridge::Failure::rejected);
             if let Err(message) = self.receive(Reply {
@@ -2668,6 +2675,7 @@ impl eframe::App for App {
                     .id_salt((
                         "workspace",
                         self.page as u8,
+                        self.page == Page::History && self.activity.connections_tab,
                         self.map_view,
                         (self.page == Page::Batch).then(|| self.batch.review_position()),
                         (self.page == Page::Maintenance).then(|| self.maintenance.view()),
