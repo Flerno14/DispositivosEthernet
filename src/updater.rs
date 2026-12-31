@@ -1,5 +1,6 @@
 //! Stable updates only. App::with_bridge (tests and graphics probe) never contacts GitHub.
 mod catalog;
+mod center;
 mod http;
 mod install;
 use super::{caption, egui, primary, storage, App, Page};
@@ -34,7 +35,7 @@ impl Default for Prefs {
     }
 }
 enum Outcome {
-    Found(Option<Offer>),
+    Found(String, Option<Offer>),
     Ready(Download),
     Started,
 }
@@ -42,6 +43,8 @@ enum Outcome {
 pub(super) struct Updates {
     path: Option<PathBuf>,
     prefs: Prefs,
+    journal: center::Journal,
+    journal_error: bool,
     pub(super) open: bool,
     prompt: bool,
     last: Option<Instant>,
@@ -80,13 +83,15 @@ impl Updates {
         } else {
             0
         };
-        Self {
+        let mut this = Self {
             path,
             prefs,
             stamp: install::stamp(),
             ack,
             ..Default::default()
-        }
+        };
+        this.refresh_journal();
+        this
     }
     fn save(&mut self) {
         self.save_error = self
@@ -114,8 +119,11 @@ impl Updates {
         }
         self.last = Some(Instant::now());
         self.offer = None;
+        self.prompt = false;
         self.message = "Consultando o GitHub…".into();
-        self.worker(ctx, || catalog::check(CURRENT).map(Outcome::Found));
+        self.worker(ctx, || {
+            catalog::lookup(CURRENT).map(|(version, o)| Outcome::Found(version, o))
+        });
     }
     fn download(&mut self, ctx: &egui::Context) {
         if self.job.is_some() {
@@ -142,14 +150,14 @@ impl Updates {
         }
     }
     pub(super) fn button(&mut self, ui: &mut egui::Ui, wide: bool) {
-        let label = if self.offer.is_some() {
+        let label = if self.offer.is_some() || self.journal.newer() {
             "Atualizar".into()
         } else if wide {
             format!("{CURRENT} · {} bits", usize::BITS)
         } else {
             "Versão".into()
         };
-        let color = if self.offer.is_some() {
+        let color = if self.offer.is_some() || self.journal.newer() {
             egui::Color32::LIGHT_GREEN
         } else {
             egui::Color32::from_gray(225)
@@ -162,10 +170,9 @@ impl Updates {
             .on_hover_text("Verificar atualizações e preferências")
             .clicked()
         {
+            self.refresh_journal();
             self.open = true;
-            if self.offer.is_none() {
-                self.check(ui.ctx())
-            }
+            self.prompt = false;
         }
     }
     fn tick(&mut self, ctx: &egui::Context, idle: bool) {
@@ -187,6 +194,8 @@ impl Updates {
             };
             if let Some(r) = result {
                 self.job = None;
+                let applying = self.applying;
+                let checking = !applying && self.progress.is_none();
                 self.applying = false;
                 let canceled = self
                     .progress
@@ -197,12 +206,13 @@ impl Updates {
                     return;
                 }
                 match r {
-                    Ok(Outcome::Found(o)) => {
+                    Ok(Outcome::Found(version, o)) => {
                         self.offer = o;
+                        self.checked(Some(&version));
                         self.message = if self.offer.is_some() {
                             "Assinatura Ed25519 verificada.".into()
                         } else {
-                            "Você está usando a versão estável mais recente.".into()
+                            String::new()
                         };
                         self.prompt =
                             self.offer.is_some() && !self.open && now() >= self.prefs.later;
@@ -213,10 +223,16 @@ impl Updates {
                         self.deadline = None;
                     }
                     Ok(Outcome::Started) => {
+                        self.installed(true);
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         return;
                     }
                     Err(e) => {
+                        if applying {
+                            self.installed(false);
+                        } else if checking {
+                            self.checked(None);
+                        }
                         self.error = true;
                         self.message = e;
                         self.deadline = None;
@@ -228,10 +244,14 @@ impl Updates {
             && self.prefs.check
             && self.job.is_none()
             && !self.open
-            && now() >= self.prefs.later
-            && self.last.is_none_or(|t| t.elapsed().as_secs() >= DAY)
+            && self.ready.is_none()
         {
-            self.check(ctx)
+            let wait = self.delay(now());
+            if wait == 0 {
+                self.check(ctx)
+            } else {
+                ctx.request_repaint_after(Duration::from_secs(wait.min(DAY)));
+            }
         }
         if self.prompt && idle {
             self.open = true;
@@ -286,22 +306,18 @@ impl Updates {
         egui::Modal::new(egui::Id::new("updates")).show(ctx,|ui|{
  ui.set_width((ctx.screen_rect().width()-64.).clamp(260.,510.));
  egui::ScrollArea::vertical().max_height((ctx.screen_rect().height()-70.).max(180.)).show(ui,|ui|{
- ui.heading(if self.offer.is_some(){"Atualização disponível"}else{"Atualizações"});
- caption(ui,&format!("Dispositivos Ethernet {CURRENT} · {} bits · GitHub",usize::BITS));
+ self.heading(ui);
  if let Some(o)=&self.offer{
- ui.separator();
- ui.strong(format!("Versão {} · {:.1} MB",o.version,o.file.size as f64/1e6));
- ui.label(&o.notes);
  if self.progress.is_some()||self.ready.is_some()||self.applying{
  let percent=self.progress.as_ref().map_or(1.,|p|p.bytes.load(Ordering::Relaxed)as f32/o.file.size as f32);
  ui.add(egui::ProgressBar::new(percent).show_percentage());
  }
  }
- if self.error{ui.colored_label(egui::Color32::DARK_RED,&self.message);}else{ui.label(&self.message);}
+ if self.error{ui.colored_label(egui::Color32::DARK_RED,&self.message);}else if !self.message.is_empty(){ui.label(&self.message);}
  if self.applying{return}
  ui.separator();
  let before=self.prefs.clone();
- ui.add_enabled(self.progress.is_none()&&self.ready.is_none(),egui::Checkbox::new(&mut self.prefs.check,"Verificar ao abrir e a cada 24 horas"));
+ ui.add_enabled(self.progress.is_none()&&self.ready.is_none(),egui::Checkbox::new(&mut self.prefs.check,"Verificar automaticamente a cada 24 horas"));
  if !self.prefs.check{self.prefs.auto=false;self.prompt=false}
  ui.add_enabled_ui(self.prefs.check&&self.progress.is_none()&&self.ready.is_none(),|ui|{ui.checkbox(&mut self.prefs.auto,"Instalar automaticamente quando estiver ocioso");});
  if self.prefs!=before{self.save();}
@@ -319,13 +335,16 @@ impl Updates {
  let label=if self.progress.is_some(){"Cancelar download"}else if self.offer.is_some(){"Lembrar amanhã"}else{"Fechar"};
  if ui.button(label).clicked()||ctx.input(|i|i.key_pressed(egui::Key::Escape)){self.later()}
  });
+ self.history(ui);
  });
  });
     }
 }
 impl App {
     pub(super) fn update_dialog(&mut self, ctx: &egui::Context) {
-        let idle = !self.monitor.block_update() && self.plan.is_none() && self.page == Page::Discovery
+        let idle = !self.monitor.block_update()
+            && self.plan.is_none()
+            && self.page == Page::Discovery
             && self.busy.is_empty()
             && !self.polling
             && !self.batch.locked()

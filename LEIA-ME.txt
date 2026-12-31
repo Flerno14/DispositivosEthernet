@@ -1,6 +1,6 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.33.0 • Windows
+Versão 6.34.0 • Windows
 
 Histórico > Conectividade > Episódios
 Cada sequência de testes sem resposta do mesmo serviço forma um episódio. A primeira resposta posterior no período encerra a sequência. A lista mostra a resposta anterior, a primeira e a última falha e o retorno observado, quando disponíveis. A ordem considera a falha mais recente. Os horários são os das medições e não determinam a duração da interrupção.
@@ -66,8 +66,11 @@ A importação lê as interfaces sem alterar a rede. O SDK Intelbras/Dahua exige
 Aprove individualmente os equipamentos com o mesmo acesso. Informe usuário e senha de até 15 bytes por campo e revise a lista final antes de confirmar. A alteração pode interromper o vídeo. A execução é sequencial. Parar aguarda o equipamento atual. A confirmação exige MAC, IP, máscara, gateway e DHCP desligado. O apelido é local e só muda após a confirmação. Campo vazio preserva o apelido anterior.
 Exporte o relatório antes de fechar. Revalidar falhas repete somente leituras e exige nova aprovação. Em caso de resultado incerto, confira a câmera em uma nova busca antes de prosseguir. Os equipamentos já confirmados mantêm as alterações.
 
-Atualizações pelo GitHub
-Instale a 6.17.0 manualmente uma vez. Clique na versão no topo para verificar atualizações, ler as notas ou configurar a instalação automática. A consulta de versões estáveis usa a internet ao abrir e a cada 24 horas. Você pode desativá-la ou adiar uma oferta por um dia. A instalação automática vem desligada. Salve as edições e volte à Descoberta sem vídeos ou tarefas abertas. O botão Atualizar agora inicia o download e o reinício do aplicativo após uma contagem de dez segundos.
+Central de atualizações pelo GitHub
+Clique na versão ou em Atualizar no topo. A Central mostra a edição instalada, a última versão estável consultada, o resultado e a hora local da consulta, as notas disponíveis e o link da Release. Verificar agora ignora o intervalo automático. O acesso manual à Central não dispara uma consulta.
+A consulta automática vem ligada. O app consulta ao abrir se ainda não verificou esta versão nas últimas 24 horas e volta a consultar após esse prazo enquanto estiver aberto. Uma falha de consulta permite nova tentativa automática após uma hora. Lembrar amanhã adia por 24 horas. As preferências são locais. A instalação automática vem desligada.
+A Central guarda as últimas 30 tentativas de instalação por arquitetura nesta conta do Windows, iniciadas pelo atualizador a partir da 6.34.0. A confirmação exige que a nova janela responda. Atualizações manuais por cópia do arquivo e instalações feitas por versões anteriores não são reconstituídas.
+Salve as edições e volte à Descoberta sem vídeos, monitoramento ou tarefas abertas. Atualizar agora baixa o arquivo e inicia a contagem de dez segundos para reiniciar o aplicativo.
 O aplicativo confere a assinatura Ed25519 do manifesto, a versão, o tamanho, o SHA-256 e a arquitetura do executável. Esta assinatura é exclusiva do atualizador. Use uma pasta confiável com permissão de gravação. O caminho do executável é mantido mesmo se o nome original contiver a versão antiga. Consulte a versão no aplicativo. Se a nova janela não confirmar a abertura, o aplicativo tenta restaurar o executável anterior. Para recuperação manual, feche o programa e restaure a cópia .bak da pasta com o nome original do .exe. Remova backups antigos apenas após conferir a atualização.
 
 Publicação pelo mantenedor

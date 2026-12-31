@@ -138,14 +138,25 @@ fn newer<'a>(r: &'a Release, current: &str) -> Result<Option<&'a str>> {
     let v = r.tag_name.strip_prefix("R-").ok_or(BAD)?;
     Ok((version(v)? > version(current)?).then_some(v))
 }
-pub(super) fn check(current: &str) -> Result<Option<Offer>> {
+pub(super) fn release_url(v: &str) -> Option<String> {
+    version(v).ok()?;
+    Some(format!("https://github.com/{REPO}/releases/tag/R-{v}"))
+}
+#[cfg(test)]
+fn check(current: &str) -> Result<Option<Offer>> {
+    lookup(current).map(|(_, offer)| offer)
+}
+pub(super) fn lookup(current: &str) -> Result<(String, Option<Offer>)> {
     let data = http::bytes(
         format!("https://api.github.com/repos/{REPO}/releases/latest"),
         1024 * 1024,
     )?;
     let r: Release = serde_json::from_slice(&data).map_err(|_| BAD)?;
     let Some(v) = newer(&r, current)? else {
-        return Ok(None);
+        if r.prerelease || r.draft {
+            return Err(BAD.into());
+        }
+        return Ok((r.tag_name[2..].to_string(), None));
     };
     let name = "atualizacao.json";
     let a = asset(&r, name)?;
@@ -160,7 +171,7 @@ pub(super) fn check(current: &str) -> Result<Option<Offer>> {
     {
         return Err(BAD.into());
     }
-    verify(&bytes, KEY.trim(), &r, v, ARCH).map(Some)
+    verify(&bytes, KEY.trim(), &r, v, ARCH).map(|offer| (v.into(), Some(offer)))
 }
 #[cfg(test)]
 mod tests;
