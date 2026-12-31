@@ -1844,7 +1844,7 @@ impl App {
     }
     fn config_ui(&mut self, ui: &mut egui::Ui) {
         if let Some(d) = self.chosen.and_then(|i| self.devices.get(i)) {
-            if self.network_check_ui(ui, d, "configuration") {self.test_connectivity();return;}
+            if let Some(action) = self.network_check_ui(ui, d, "configuration") { self.apply_check_action(action); return; }
         }
         if let Some((plan, actual)) = &self.review.network {
             card(ui, |ui| {

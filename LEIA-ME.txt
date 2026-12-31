@@ -1,6 +1,6 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.32.0 • Windows
+Versão 6.33.0 • Windows
 
 Histórico > Conectividade > Episódios
 Cada sequência de testes sem resposta do mesmo serviço forma um episódio. A primeira resposta posterior no período encerra a sequência. A lista mostra a resposta anterior, a primeira e a última falha e o retorno observado, quando disponíveis. A ordem considera a falha mais recente. Os horários são os das medições e não determinam a duração da interrupção.
@@ -18,6 +18,10 @@ Histórico > Conectividade > Por equipamento
 Veja uma linha por MAC e número de série no período escolhido. Registros sem série ficam separados dos que têm série. O resumo usa os dois testes detalhados mais recentes do serviço no período. A pesquisa por IP considera o endereço mais recente desse conjunto. Os resultados são históricos e não indicam disponibilidade em tempo real.
 Filtre por última resposta ausente, nova falha ou recuperação. A comparação de resposta exige o mesmo IP de origem e destino, interface, protocolo e porta do serviço. Mudanças de configuração e serviços sem medição anterior são indicados à parte. Uma falha de ping isolada não confirma que a câmera está offline.
 Exportar CSV salva uma linha por equipamento filtrado, com as datas, o resultado e as mudanças dos serviços. Use Por teste para consultar os registros individuais.
+
+Diagnóstico de rede > Ver histórico completo
+Na Descoberta ou na Configuração, abra o diagnóstico de um equipamento com histórico de conexão no perfil. O atalho abre Por teste com todos os registros disponíveis daquele MAC, inclusive os de IPs anteriores. Se os dois números de série estiverem disponíveis, devem coincidir. Sem série, a associação usa só o MAC. O atalho não executa novos testes.
+O filtro do equipamento vale nas quatro abas e no CSV. Use Remover filtro de MAC para retirar apenas esse filtro ou Limpar filtros para voltar a todos os registros da aba. Os períodos Hoje, 7 dias e 30 dias incluem a data local do PC. Todo o período limpa apenas as datas.
 
 Histórico > Conectividade > Por teste
 Em Todos os resultados, filtre os testes em que tudo respondeu, só o ping falhou ou um ou vários serviços ficaram sem resposta. A contagem de serviços inclui o painel web, RTSP e TCP quando testados. O ping é avaliado separadamente. Se faltar resposta de um serviço e do ping, o resultado indica a quantidade de serviços sem resposta.

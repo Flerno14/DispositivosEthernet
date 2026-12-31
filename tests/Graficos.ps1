@@ -1,7 +1,7 @@
 param([switch]$Completo)
 $ErrorActionPreference = 'Stop'
 $hashes = @{x64='HASH64';x86='HASH86'}
-$log = Join-Path $PSScriptRoot ("Diagnostico-Servidor-6.32.0-" + (Get-Date -Format yyyyMMdd-HHmmss) + ".txt")
+$log = Join-Path $PSScriptRoot ("Diagnostico-Servidor-6.33.0-" + (Get-Date -Format yyyyMMdd-HHmmss) + ".txt")
 function Write-ResultLine([string]$Line) {
     $Line | Out-File -FilePath $log -Append -Encoding utf8
     Write-Host $Line
@@ -11,7 +11,7 @@ $failed = 0
 $count = 0
 foreach ($arch in 'x64','x86') {
     if ($arch -eq 'x64' -and ![Environment]::Is64BitOperatingSystem) {continue}
-    $file = Join-Path $PSScriptRoot "DispositivosEthernet-6.32.0-$arch.exe"
+    $file = Join-Path $PSScriptRoot "DispositivosEthernet-6.33.0-$arch.exe"
     if (!(Test-Path -LiteralPath $file)) {continue}
     if ((Get-FileHash -LiteralPath $file).Hash -ne $hashes[$arch]) {throw "Hash divergente $arch"}
     $modes = @('','--software')

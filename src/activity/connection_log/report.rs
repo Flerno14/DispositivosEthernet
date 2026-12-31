@@ -1,6 +1,7 @@
 use super::*;
 mod devices;
 mod outcome;
+mod scope;
 use outcome::Outcome;
 mod trends;
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -44,6 +45,7 @@ impl Service {
 }
 #[derive(Default, Clone, PartialEq)]
 pub(in crate::activity) struct Filters {
+    device: Option<(String, String)>,
     query: String,
     from: String,
     to: String,
@@ -55,6 +57,16 @@ pub(in crate::activity) struct Filters {
     unresolved: bool,
     changes: devices::Show,
     page: usize,
+}
+fn month_days(y: u32, m: u32) -> u32 {
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    }
 }
 fn day(text: &str) -> Result<Option<String>, &'static str> {
     let text = text.trim();
@@ -72,14 +84,7 @@ fn day(text: &str) -> Result<Option<String>, &'static str> {
             .ok_or(bad)
     };
     let (d, m, y) = (parse(&text[..2])?, parse(&text[3..5])?, parse(&text[6..])?);
-    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-    let max = match m {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => 0,
-    };
+    let max = month_days(y, m);
     if y == 0 || d == 0 || d > max {
         return Err(bad);
     }
@@ -101,6 +106,11 @@ impl Filters {
             .enumerate()
             .filter_map(|(i, e)| {
                 let s = e.connection.as_ref()?;
+                if let Some((mac, serial)) = &self.device {
+                    if !scope::matches(e, mac, serial) {
+                        return None;
+                    }
+                }
                 let responded = self.service.response(s)?;
                 if self.view == View::Tests && !self.outcome.matches(s) {
                     return None;
@@ -125,6 +135,7 @@ impl Filters {
     }
     fn controls(&mut self, ui: &mut egui::Ui) {
         let before = self.clone();
+        self.device_controls(ui);
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.view, View::Tests, "Por teste");
             ui.selectable_value(&mut self.view, View::Devices, "Por equipamento");
@@ -180,11 +191,11 @@ impl Filters {
                         .desired_width(112.),
                 );
             }
-            if ui.button("Hoje").clicked() {
-                let t = now();
-                self.from = format!("{}/{}/{}", &t[8..10], &t[5..7], &t[..4]);
-                self.to = self.from.clone();
-            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            self.period_controls(ui);
+        });
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Limpar filtros").clicked() {
                 *self = Self {
                     view: self.view,

@@ -196,8 +196,14 @@ mod tests {
                 });
             });
             for label in ["Exportar CSV", "Serviços sem resposta · 2 de 2"] {
-                assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
-                    if t.galley.text() == label && t.pos.x + t.galley.size().x <= width)), "{label} at {width}");
+                assert!(
+                    output
+                        .shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                    if t.galley.text() == label && t.pos.x + t.galley.size().x <= width)),
+                    "{label} at {width}"
+                );
             }
         }
     }

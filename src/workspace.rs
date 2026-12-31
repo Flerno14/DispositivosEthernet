@@ -151,7 +151,7 @@ impl App {
             }
         }
         ui.separator();
-        if self.network_check_ui(ui, d, "discovery") {self.test_connectivity();return;}
+        if let Some(action) = self.network_check_ui(ui, d, "discovery") { self.apply_check_action(action); return; }
         if !d.detail("inventory_issue").is_empty() {
             ui.colored_label(Color32::DARK_RED, d.warning());
             if self.reviewable().is_some() {

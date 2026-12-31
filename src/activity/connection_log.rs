@@ -208,7 +208,7 @@ impl Activity {
             .show(ui, |ui| {
                 caption(
                     ui,
-                    "Até 10 testes recentes neste perfil. Consulte os demais em Histórico.",
+                    "Até 10 testes recentes neste perfil.",
                 );
                 if serial.trim().is_empty() {
                     caption(ui, "Equipamento associado somente pelo MAC.");

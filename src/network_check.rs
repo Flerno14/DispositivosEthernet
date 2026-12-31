@@ -175,9 +175,29 @@ impl Report {
     }
 }
 const LIMIT:&str="A comparação usa dados da busca. O teste de serviços é opcional. Alterações em edição não entram na comparação.";
+pub(super) enum CheckAction {
+    Test,
+    History(String, String),
+}
 impl App {
-    pub(super) fn network_check_ui(&self, ui: &mut egui::Ui, d: &Device, place: &str) -> bool {
-        let mut start = false;
+    pub(super) fn apply_check_action(&mut self, action: CheckAction) {
+        match action {
+            CheckAction::Test => self.test_connectivity(),
+            CheckAction::History(mac, serial) => {
+                self.navigate(Page::History);
+                if self.page == Page::History {
+                    self.activity.open_device_connections(mac, serial);
+                }
+            }
+        }
+    }
+    pub(super) fn network_check_ui(
+        &self,
+        ui: &mut egui::Ui,
+        d: &Device,
+        place: &str,
+    ) -> Option<CheckAction> {
+        let mut action = None;
         egui::CollapsingHeader::new("Diagnóstico de rede")
             .id_salt((place, &d.ip, &d.mac))
             .show(ui, |ui| {
@@ -188,7 +208,12 @@ impl App {
                     self.activity.partial_scan,
                 );
                 let (clicked, extra) = self.connectivity_ui(ui, d);
-                start = clicked;
+                if clicked { action=Some(CheckAction::Test); }
+                if let Some((mac,serial))=self.activity.history_key(d){
+                    if ui.add_enabled(self.busy.is_empty() && !self.confirm && !self.batch.locked(),egui::Button::new("Ver histórico completo")).on_hover_text("Testes salvos deste equipamento no perfil atual, inclusive em endereços anteriores.").clicked(){
+                        action=Some(CheckAction::History(mac,serial));
+                    }
+                }
                 ui.separator();
                 let color = if !r.alerts.is_empty() {
                     Color32::DARK_RED
@@ -217,7 +242,7 @@ impl App {
                     ui.ctx().copy_text(format!("{}\r\n{}", r.text(), extra));
                 }
             });
-        start
+        action
     }
 }
 
