@@ -11,7 +11,7 @@ struct Camera {
     channel: u16,
     profile: u8,
 }
-type Layout = [Option<Camera>; 4];
+type Layout = Vec<Option<Camera>>;
 type Saved = BTreeMap<String, Layout>;
 
 impl Camera {
@@ -80,18 +80,22 @@ impl Library {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Saved::new()),
             _ => None,
         });
+        let result = result.filter(|s| s.values().all(|v| mosaic::side(v.len()).is_some()));
         self.invalid = result.is_none();
         self.saved = result.unwrap_or_default();
         if self.invalid {
             self.note = "Não foi possível ler os mosaicos deste perfil. Arquivo preservado.".into();
         }
     }
-    fn save(&mut self, path: &Path, tiles: &[Option<Preview>; 4]) -> Result<(), String> {
+    fn save(&mut self, path: &Path, tiles: &[Option<Preview>]) -> Result<(), String> {
         let name = self.name.trim().to_owned();
         if name.is_empty() || name.chars().count() > 40 || name.contains("://") {
             return Err("Escolha um nome de até 40 caracteres.".into());
         }
-        let mut layout: Layout = Default::default();
+        if mosaic::side(tiles.len()).is_none() {
+            return Err("Tamanho inválido.".into());
+        }
+        let mut layout: Layout = vec![None; tiles.len()];
         let mut seen = std::collections::HashSet::new();
         for (i, tile) in tiles.iter().enumerate() {
             if let Some(p) = tile {
@@ -127,7 +131,7 @@ impl Library {
         &mut self,
         ui: &mut egui::Ui,
         path: Option<&Path>,
-        tiles: &mut [Option<Preview>; 4],
+        tiles: &mut Vec<Option<Preview>>,
         devices: &[Device],
     ) {
         ui.horizontal(|ui| {
@@ -170,8 +174,20 @@ impl Library {
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 ui.strong(name);
-                caption(ui, &format!("{} de 4", layout.iter().flatten().count()));
+                let Some(n) = mosaic::side(layout.len()) else {
+                    ui.label("Tamanho inválido.");
+                    return;
+                };
+                caption(
+                    ui,
+                    &format!(
+                        "{n}×{n} · {} de {}",
+                        layout.iter().flatten().count(),
+                        layout.len()
+                    ),
+                );
                 if ui.add_enabled(!busy, egui::Button::new("Abrir")).clicked() {
+                    tiles.resize_with(layout.len(), || None);
                     let mut issues = Vec::new();
                     let mut seen = std::collections::HashSet::new();
                     for (i, slot) in layout.iter().enumerate() {
@@ -225,7 +241,7 @@ fn follow_identity_without_secrets() {
     lib.name = "Sala".into();
     let root = std::env::temp_dir().join(format!("layout-test-{}", std::process::id()));
     let path = root.join("test.json");
-    let tiles = [None, Some(p), None, None];
+    let mut tiles = vec![None, Some(p), None, None];
     lib.save(&path, &tiles).unwrap();
     let raw = std::fs::read_to_string(&path).unwrap();
     for s in [
@@ -238,6 +254,18 @@ fn follow_identity_without_secrets() {
         assert!(!raw.contains(s));
     }
     lib.show(Some(&path));
+    for n in [9, 16] {
+        tiles.resize_with(n, || None);
+        let pos = tiles.iter().position(Option::is_some).unwrap();
+        tiles.swap(pos, n - 1);
+        lib.name = n.to_string();
+        lib.save(&path, &tiles).unwrap();
+        lib.show(Some(&path));
+        let slots = &lib.saved[&n.to_string()];
+        assert_eq!(slots.len(), n);
+        assert!(slots[n - 1].is_some());
+    }
+    assert_eq!(lib.saved["Sala"].len(), 4);
     let c = lib.saved["Sala"][1].as_ref().unwrap();
     d.ip = "192.0.2.9".into();
     d.web = "http://192.0.2.9".into();
@@ -259,6 +287,9 @@ fn follow_identity_without_secrets() {
     d.info.insert("serial".into(), "S1".into());
     d.mac = "02:00:00:00:00:02".into();
     assert!(c.resolve(&[d]).is_err());
+    std::fs::write(&path, br#"{"bad":[null]}"#).unwrap();
+    lib.show(Some(&path));
+    assert!(lib.invalid);
     for f in [path.clone(), path.with_extension("lock")] {
         std::fs::remove_file(f).unwrap();
     }

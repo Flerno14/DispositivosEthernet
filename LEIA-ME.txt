@@ -1,6 +1,6 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.20.0 • Windows
+Versão 6.21.0 • Windows
 
 Manutenção > Diagnóstico de cartões e discos
 Também disponível na ficha do equipamento. Escolha o painel web (padrão) ou o SDK Intelbras/Dahua. Use uma conta com permissão de consulta. O aplicativo confere MAC e série antes de enviar as credenciais. Não há gravação de configurações, formatação ou reinício nesta consulta.
@@ -136,7 +136,7 @@ Piloto de backup da configuração da câmera
 Histórico da versão 6.9.0 • Windows
 
 Novidades da 6.9.0
-• Mosaico 2×2 → Mosaicos salvos. Com câmeras nos quadros, dê um nome ao conjunto e salve. Para abrir outro conjunto, use Parar todas. A lista pertence ao perfil de busca atual.
+• Mosaico → Mosaicos salvos. Com câmeras nos quadros, dê um nome ao conjunto e salve. Para abrir outro conjunto, use Parar todas. A lista pertence ao perfil de busca atual.
 • A reabertura consulta todos os resultados da última busca, inclusive os que estiverem fora dos filtros. O MAC deve ser único e a série, quando salva, deve coincidir. Repita a busca após trocar um IP. Confira os quadros antes de iniciar cada vídeo.
 • O arquivo local contém nome, posições, MAC, série e opções de vídeo. Não inclua senhas no nome. Usuários, senhas, IPs e caminhos personalizados não fazem parte dos dados de conexão salvos. Para salvar um conjunto, prefira os perfis padrão.
 • Detalhes abre o diagnóstico por câmera, com protocolo, canal, perfil e, quando disponíveis, codec, resolução exibida, taxa de quadros e tempo até a primeira imagem. Use Tab e Enter para abrir, selecione o texto ou copie a mensagem. Escape volta ao vídeo.
@@ -178,9 +178,10 @@ A redistribuição dos componentes dos fabricantes a terceiros não foi confirma
 
 Para compilar, a máquina de desenvolvimento precisa das duas DLLs de origem identificadas por SHA-256 em compilar.ps1, ou apenas a da edição selecionada com -Arquitetura. Na compilação x64 o script Preparar-NetSDK64.ps1 pode ser usado para preparar a DLL de origem. O código-fonte não inclui as DLLs proprietárias. Use o alvo e as ferramentas GNU ou MSVC da arquitetura correspondente.
 Versão 5.9.0
-• Descoberta → Mosaico 2×2. Escolha até quatro câmeras distintas dentre os resultados filtrados. Selecione uma câmera por quadro e informe o acesso individualmente. As demais continuam abertas durante a configuração. Use Parar, Reconectar, Parar todas ou Fechar.
+• Descoberta → Mosaico. Escolha 2×2, 3×3 ou 4×4 para acompanhar até 16 câmeras distintas dentre os resultados filtrados. Selecione uma câmera por quadro e informe o acesso individualmente. As demais continuam abertas durante a configuração. Use Parar, Reconectar, Parar todas ou Fechar.
 • A prévia mostra codec identificado, resolução exibida, quadros por segundo apresentados e tempo até o primeiro quadro. O tempo inclui a inicialização do leitor e não mede atraso de ponta a ponta. Sem quadros novos por dois segundos aparece um aviso. Após quatro segundos sem novos quadros a transmissão em andamento é encerrada.
-• Piloto limitado a 640 × 360 e aproximadamente 6 fps por janela. Prefira o fluxo extra. Para reduzir o uso de memória, no mosaico as fotos e os quadros MJPEG de entrada são limitados a 4,2 megapixels. Os limites individuais foram mantidos. RTSP requer o FFmpeg validado.
+• Nas grades maiores, clique no quadro para pesquisar uma câmera ou acessar os controles. Ao reduzir a grade, remova antes as câmeras excedentes. Se houver câmeras fora da nova área, o aplicativo reorganiza os quadros em ordem de leitura. Os mosaicos salvos recuperam o tamanho e as posições, sem senhas.
+• Vídeo limitado a 640 × 360 e aproximadamente 6 fps por janela. Prefira o fluxo extra. Para reduzir o uso de memória, no mosaico as fotos e os quadros MJPEG de entrada são limitados a 4,2 megapixels. Os limites individuais foram mantidos. RTSP requer o FFmpeg validado.
 • Vídeo → Preferências → Salvar perfil. Cada perfil de busca mantém preferências por MAC com conferência da série. Protocolo, porta RTSP, canal e fluxo são restaurados na próxima abertura. Não são salvos usuário, senha, IP nem caminho personalizado. Sem preferência, o painel web CGI continua padrão. Nenhum fluxo começa automaticamente.
 • Para executar o piloto sintético com FFmpeg incorporado use cargo test --locked --target i686-pc-windows-gnu four_streams_and_interruption -- --include-ignored --nocapture.
 

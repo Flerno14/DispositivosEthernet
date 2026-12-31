@@ -67,12 +67,21 @@ fn draw(app: &mut App, ctx: &egui::Context) {
 #[test]
 #[ignore = "Quatro câmeras sintéticas locais com FFmpeg"]
 fn four_streams_and_interruption() {
+    exercise(4)
+}
+#[test]
+#[ignore = "Dezesseis câmeras sintéticas locais com FFmpeg"]
+fn sixteen_streams_and_interruption() {
+    exercise(16)
+}
+fn exercise(count: usize) {
     let ctx = egui::Context::default();
     let mut app = App::with_bridge(Bridge {
         tx: std::sync::mpsc::channel().0,
         rx: std::sync::mpsc::channel().1,
     });
     app.open_mosaic();
+    app.mosaic.as_mut().unwrap().resize(count);
     let data = [false, true].map(|hevc| sample_size(hevc, "color=c=red:s=640x360:r=15"));
     let link = Link {
         ip: "127.0.0.1".into(),
@@ -81,7 +90,7 @@ fn four_streams_and_interruption() {
     };
     let mut servers = vec![];
     let stop = Arc::new(AtomicBool::new(false));
-    for i in 0..4 {
+    for i in 0..count {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut p = camera();
         p.small = true;

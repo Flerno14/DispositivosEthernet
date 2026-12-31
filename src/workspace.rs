@@ -597,7 +597,7 @@ impl App {
                     )
                     .on_hover_text("Alternar o espaçamento das linhas");
                 }
-                if self.devices.iter().any(Device::has_video) && ui.button("Mosaico 2×2").clicked()
+                if self.devices.iter().any(Device::has_video) && ui.button("Mosaico").clicked()
                 {
                     self.open_mosaic();
                 }
