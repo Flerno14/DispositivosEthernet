@@ -13,6 +13,9 @@ pub(super) struct Library {
     folder: String,
     query: String,
     issues: bool,
+    repeated: bool,
+    group: Option<usize>,
+    duplicates: Duplicates,
     reference: Option<usize>,
 }
 
@@ -28,6 +31,56 @@ fn matches(row: &Value, query: &str, issues: bool) -> bool {
                 .iter()
                 .any(|key| field(r, key).to_lowercase().contains(query)))
 }
+#[derive(Default)]
+struct Duplicates {
+    // First loaded row identifies a group for the lifetime of this scan.
+    first: std::collections::HashMap<(String, String, String, u64, String), usize>,
+    groups: Vec<Option<usize>>,
+    counts: std::collections::HashMap<usize, usize>,
+    repeated_groups: usize,
+    repeated_files: usize,
+}
+
+impl Duplicates {
+    fn push(&mut self, row: &Value) {
+        let r = &row["receipt"];
+        let model = field(r, "model").trim();
+        let serial = field(r, "serial").trim();
+        let method = field(r, "method").trim();
+        if model.is_empty()
+            || serial.is_empty()
+            || method.is_empty()
+            || !review::valid_file(&json!({"artifact":r}))
+        {
+            self.groups.push(None);
+            return;
+        }
+        let key = (
+            model.to_owned(),
+            serial.to_ascii_uppercase(),
+            method.to_owned(),
+            r["size"].as_u64().unwrap(),
+            field(r, "sha256").to_ascii_lowercase(),
+        );
+        let id = *self.first.entry(key).or_insert(self.groups.len() + 1);
+        self.groups.push(Some(id));
+        let count = self.counts.entry(id).or_default();
+        *count += 1;
+        if *count == 2 {
+            self.repeated_groups += 1;
+            self.repeated_files += 2;
+        } else if *count > 2 {
+            self.repeated_files += 1;
+        }
+    }
+
+    fn group(&self, index: usize) -> Option<(usize, usize)> {
+        let id = (*self.groups.get(index)?)?;
+        let count = *self.counts.get(&id)?;
+        (count > 1).then_some((id, count))
+    }
+}
+
 fn compare(a: &Value, b: &Value) -> &'static str {
     if field(a, "serial").trim().is_empty()
         || field(a, "model").trim().is_empty()
@@ -55,11 +108,34 @@ impl Library {
             ui.label("Pausa ao finalizar a página atual.");
         }
     }
+    fn visible(&self, index: usize, query: &str) -> bool {
+        let group = self.duplicates.group(index);
+        matches(&self.rows[index], query, self.issues)
+            && (!self.repeated || group.is_some())
+            && self.group.is_none_or(|id| group.is_some_and(|g| g.0 == id))
+    }
+    fn show_group(&mut self, id: usize) {
+        self.group = Some(id);
+        self.issues = false;
+        self.repeated = true;
+        self.query.clear();
+        self.page = 0;
+    }
     fn report(&self) -> (String, usize) {
         let query = self.query.trim().to_lowercase();
-        let mut text=String::from("\u{feff}Consulta;Arquivo;Situação;Modelo;Série;Hardware;Firmware;Método;Criação UTC;Bytes;SHA-256\r\n");
+        let mut text=String::from("\u{feff}Consulta;Arquivo;Situação;Modelo;Série;Hardware;Firmware;Método;Criação UTC;Bytes;SHA-256;Grupo na consulta;Cópias no grupo\r\n");
         let mut n = 0;
-        for row in self.rows.iter().filter(|r| matches(r, &query, self.issues)) {
+        for (i, row) in self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.visible(*i, &query))
+        {
+            let (id, copies) = self
+                .duplicates
+                .group(i)
+                .map(|(id, n)| (id.to_string(), n.to_string()))
+                .unwrap_or_default();
             let r = &row["receipt"];
             let bytes = r["size"]
                 .as_u64()
@@ -85,6 +161,8 @@ impl Library {
                 field(r, "created"),
                 &bytes,
                 field(r, "sha256"),
+                &id,
+                &copies,
             ];
             text.push_str(&fields.map(activity::csv_value).join(";"));
             text.push_str("\r\n");
@@ -132,6 +210,7 @@ impl Library {
         self.next = next.to_owned();
         for row in rows {
             if self.names.insert(field(row, "name").to_owned()) {
+                self.duplicates.push(row);
                 self.rows.push(row.clone());
             }
         }
@@ -153,6 +232,8 @@ impl Library {
     fn reset(&mut self) {
         self.rows.clear();
         self.names.clear();
+        self.duplicates = Duplicates::default();
+        self.group = None;
         self.page = 0;
         self.total = None;
         self.running = true;
@@ -209,7 +290,7 @@ impl App {
             return true;
         }
         caption(ui,"Cópias locais desta conta do Windows, por modificação mais recente. A verificação de integridade não comprova a restauração.");
-        let before = (lib.query.clone(), lib.issues);
+        let before = (lib.query.clone(), lib.issues, lib.repeated, lib.group);
         let serial = self
             .chosen
             .and_then(|i| self.devices.get(i))
@@ -225,13 +306,34 @@ impl App {
             if !serial.is_empty() && ui.button("Usar série selecionada").clicked() {
                 lib.query = serial.into();
             }
-            ui.checkbox(&mut lib.issues, "Só pendências");
+            if ui.checkbox(&mut lib.issues, "Só pendências").changed() {
+                lib.repeated = false;
+                lib.group = None;
+            }
+            if ui.checkbox(&mut lib.repeated, "Só repetidas").changed() {
+                lib.issues = false;
+                lib.group = None;
+            }
             if ui.button("Limpar filtros").clicked() {
                 lib.query.clear();
                 lib.issues = false;
+                lib.repeated = false;
+                lib.group = None;
             }
         });
-        if before.0 != lib.query || before.1 != lib.issues {
+        if let Some(id) = lib.group {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(format!("Grupo {id}"));
+                if ui.button("Todos os grupos").clicked() {
+                    lib.group = None;
+                }
+            });
+        }
+        if before.0 != lib.query
+            || before.1 != lib.issues
+            || before.2 != lib.repeated
+            || before.3 != lib.group
+        {
             lib.page = 0;
         }
         let q = lib.query.trim().to_lowercase();
@@ -240,11 +342,13 @@ impl App {
             .iter()
             .filter(|row| row["receipt"].is_null())
             .count();
-        let count = lib
-            .rows
-            .iter()
-            .filter(|row| matches(row, &q, lib.issues))
-            .count();
+        let visible: Vec<_> = (0..lib.rows.len())
+            .filter(|&i| lib.visible(i, &q))
+            .collect();
+        let count = visible.len();
+        if lib.repeated || lib.duplicates.repeated_groups > 0 {
+            caption(ui,&format!("Na consulta · {} arquivos em {} grupos com mesmo modelo, série, método, tamanho e SHA-256.",lib.duplicates.repeated_files,lib.duplicates.repeated_groups));
+        }
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("{count} de {} arquivos carregados", lib.rows.len()));
             ui.label(format!("{issues} pendências"));
@@ -313,14 +417,9 @@ impl App {
                 },
             );
         }
-        for (i, row) in lib
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| matches(r, &q, lib.issues))
-            .skip(lib.page * PAGE)
-            .take(PAGE)
-        {
+        let mut show = None;
+        for &i in visible.iter().skip(lib.page * PAGE).take(PAGE) {
+            let row = &lib.rows[i];
             let r = &row["receipt"];
             ui.separator();
             if r.is_null() {
@@ -336,6 +435,21 @@ impl App {
                 ui.label(format!("Série {}", field(r, "serial")));
                 ui.colored_label(DARK_GREEN, format!("Verificado · {}", field(r, "method")));
             });
+            if let Some((id, n)) = lib.duplicates.group(i) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("Grupo {id} · {n} cópias"));
+                    if lib.group.is_none()
+                        && ui
+                            .button("Ver grupo")
+                            .on_hover_text(
+                                "Limpar a pesquisa e mostrar todos os arquivos deste grupo.",
+                            )
+                            .clicked()
+                    {
+                        show = Some(id);
+                    }
+                });
+            }
             let date = field(r, "created");
             ui.label(format!(
                 "{} UTC · Firmware {} · {} bytes",
@@ -374,6 +488,9 @@ impl App {
                     );
                 })
             });
+        }
+        if let Some(id) = show {
+            lib.show_group(id);
         }
         if fetch {
             self.request("backup_library");
@@ -518,5 +635,55 @@ mod tests {
                 },
             );
         }
+    }
+    #[test]
+    fn repeated_across_pages_and_group_export() {
+        let mut l = Library::default();
+        l.repeated = true;
+        l.receive(json!({"rows":[sample()],"next":"entry.debackup","total":3}))
+            .unwrap();
+        assert_eq!(l.report().1, 0);
+        let mut next = sample();
+        next["name"] = json!("second.debackup");
+        next["receipt"]["serial"] = json!("demo123");
+        next["receipt"]["sha256"] = json!("B".repeat(64));
+        l.receive(json!({"rows":[next],"next":"second.debackup","total":3}))
+            .unwrap();
+        assert_eq!(l.duplicates.group(0), Some((1, 2)));
+        assert!(l.report().0.contains("Parcial"));
+        l.receive(json!({"rows":[{"name":"bad","receipt":null}],"next":"","total":3}))
+            .unwrap();
+        l.query = "second".into();
+        assert_eq!(l.report().1, 1);
+        l.page = 9;
+        l.show_group(1);
+        assert_eq!(l.page, 0);
+        let (csv, n) = l.report();
+        assert_eq!(n, 2);
+        assert_eq!(csv.matches(";\"1\";\"2\"\r\n").count(), 2);
+        assert!(!csv.contains("bad"));
+        l.reset();
+        assert!(l.group.is_none() && l.duplicates.groups.is_empty());
+    }
+    #[test]
+    fn matching_bytes_require_same_source_and_identity() {
+        let mut index = Duplicates::default();
+        index.push(&sample());
+        for (key, value) in [
+            ("model", json!("B")),
+            ("serial", json!("")),
+            ("serial", json!("Other")),
+            ("method", json!("ONVIF")),
+            ("size", json!(78)),
+            ("sha256", json!("a".repeat(64))),
+        ] {
+            let mut r = sample();
+            r["receipt"][key] = value;
+            index.push(&r);
+        }
+        assert_eq!(index.repeated_groups, 0);
+        index.push(&sample());
+        index.push(&sample());
+        assert_eq!((index.repeated_groups, index.repeated_files), (1, 3));
     }
 }
