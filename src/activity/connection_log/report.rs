@@ -7,6 +7,7 @@ enum View {
     Tests,
     Devices,
     Trends,
+    Episodes,
 }
 
 const PAGE: usize = 20;
@@ -48,6 +49,7 @@ pub(in crate::activity) struct Filters {
     failed: bool,
     view: View,
     recurring: bool,
+    unresolved: bool,
     changes: devices::Show,
     page: usize,
 }
@@ -121,6 +123,7 @@ impl Filters {
             ui.selectable_value(&mut self.view, View::Tests, "Por teste");
             ui.selectable_value(&mut self.view, View::Devices, "Por equipamento");
             ui.selectable_value(&mut self.view, View::Trends, "Recorrência");
+            ui.selectable_value(&mut self.view, View::Episodes, "Episódios");
         });
         ui.horizontal_wrapped(|ui| {
             ui.add(
@@ -142,7 +145,9 @@ impl Filters {
                         ui.selectable_value(&mut self.service, service, service.label());
                     }
                 });
-            if self.view == View::Trends {
+            if self.view == View::Episodes {
+                ui.checkbox(&mut self.unresolved, "Só sem retorno");
+            } else if self.view == View::Trends {
                 ui.checkbox(&mut self.recurring, "Só falhas repetidas");
             } else if self.view == View::Devices {
                 self.changes.controls(ui);
@@ -224,6 +229,9 @@ impl Activity {
             return None;
         }
         self.connections.controls(ui);
+        if self.connections.view == View::Episodes {
+            return self.episodes_report(ui);
+        }
         if self.connections.view == View::Trends {
             return self.trends_report(ui);
         }

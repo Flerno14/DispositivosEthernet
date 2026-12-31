@@ -1,6 +1,10 @@
 DISPOSITIVOS ETHERNET • Interface Rust
 
-Versão 6.30.0 • Windows
+Versão 6.31.0 • Windows
+
+Histórico > Conectividade > Episódios
+Cada sequência de testes sem resposta do mesmo serviço forma um episódio. A primeira resposta posterior no período encerra a sequência. A lista mostra a resposta anterior, a primeira e a última falha e o retorno observado, quando disponíveis. A ordem considera a falha mais recente. Os horários são os das medições e não determinam a duração da interrupção.
+Só sem retorno mostra sequências sem resposta posterior nos testes filtrados, mesmo que o equipamento já tenha voltado a responder fora do período. Os grupos seguem os critérios de Recorrência. A opção Só falhas repetidas da aba Recorrência não interfere aqui. O CSV inclui todas as páginas filtradas.
 
 Histórico > Conectividade > Recorrência > Linha do tempo
 Expanda um serviço para ver os testes do mais recente ao mais antigo. Cada resultado é comparado ao teste anterior do mesmo grupo dentro do período. Recuperação indica a primeira resposta depois de uma ou mais falhas. O horário é o da medição e não determina o instante real da mudança. Só mudanças mostra perdas e recuperações observadas. O primeiro teste do período serve de referência.

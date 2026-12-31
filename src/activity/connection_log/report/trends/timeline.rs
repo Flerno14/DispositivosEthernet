@@ -187,7 +187,10 @@ mod tests {
         ctx.memory_mut(|m| m.set_everything_is_visible(true));
         for width in [320., 780., 410., 1200.] {
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 770.))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 770.),
+                )),
                 ..Default::default()
             };
             let output = ctx.run(input, |ctx| {
@@ -195,9 +198,19 @@ mod tests {
                     assert!(show(ui, &a.events, &row).is_none());
                 });
             });
-            for label in ["Exportar linha do tempo", "Recuperação", "Perda de resposta"] {
-                assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
-                    if t.galley.text() == label && t.pos.x + t.galley.size().x <= width)), "{label} at {width}");
+            for label in [
+                "Exportar linha do tempo",
+                "Recuperação",
+                "Perda de resposta",
+            ] {
+                assert!(
+                    output
+                        .shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                    if t.galley.text() == label && t.pos.x + t.galley.size().x <= width)),
+                    "{label} at {width}"
+                );
             }
         }
     }

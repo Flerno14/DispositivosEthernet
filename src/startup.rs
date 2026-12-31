@@ -171,7 +171,7 @@ impl eframe::App for Probe {
                         if let Ok(file) = fs::OpenOptions::new()
                             .create_new(true)
                             .write(true)
-                            .open("amostra-6300.jpg")
+                            .open("amostra-6310.jpg")
                         {
                             let rgb = image
                                 .pixels
